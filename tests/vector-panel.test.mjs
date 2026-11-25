@@ -1,10 +1,45 @@
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+const chineseModel='bpemb/zh-wiki-10k-50d';
+function directPanel({installed=false,install,request}) {
+  const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
+  const slots=[],effects=[],cleanups=[];let cursor=0,render;
+  const react={
+    createElement:(type,props,...children)=>({type,props:props||{},children}),
+    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},
+    useRef(initial){const i=cursor++;return slots[i]??={current:initial};},
+    useEffect(fn,deps){const i=cursor++;if(!slots[i]||deps.some((v,n)=>v!==slots[i][n])){slots[i]=deps;effects.push(fn);}}
+  };
+  vm.runInNewContext(source.replace('  function Settings({ request,invoke }) {','  expose(VectorSettings);\n  function Settings({ request,invoke }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
+  const saved={revision:7,writable:true,vectorConfig:''};
+  const props={saved,reload:async()=>{},onActivated:()=>{},request,invoke:async action=>action.op==='vectorModels'?{models:[{model:chineseModel,installed}]}:install(action)};
+  function flat(node){return node&&typeof node==='object'?[node,...node.children.flatMap(flat)]:[];}
+  function controls(){cursor=0;const nodes=flat(render(props));for(const fn of effects.splice(0)){const cleanup=fn();if(cleanup)cleanups.push(cleanup);}return nodes;}
+  return {async open(){controls().find(n=>n.type==='select').props.onChange({target:{value:'local'}});controls();await new Promise(resolve=>setImmediate(resolve));},controls,unmount(){cleanups.forEach(cleanup=>cleanup());},button(){return controls().find(n=>n.type==='button'&&n.children.includes(installed?'启用此模型':'下载并启用'));}};
+}
+test('direct activation installs once before a revision-checked save; installed models skip download',async()=>{
+  for(const installed of [false,true]){
+    let installs=0,writes=0;const value=JSON.stringify({provider:'local',model:chineseModel});
+    const panel=directPanel({installed,install:async action=>{assert.equal(action.args.model,chineseModel);assert.equal(action.confirm,true);installs++;return {installed:chineseModel};},request:async(op,payload)=>{if(op==='saveVector'){assert.equal(payload.revision,7);assert.equal(payload.value,value);writes++;}return {vectorConfig:writes?value:'',revision:writes?8:7};}});
+    await panel.open();const button=panel.button();assert.ok(button,'one-click activation');await Promise.all([button.props.onClick(),button.props.onClick()]);assert.equal(installs,installed?0:1);assert.equal(writes,1);assert.ok(panel.controls().some(n=>n.children.includes('已启用 '+chineseModel)));
+  }
+});
+test('leaving the panel during download prevents a later activation write',async()=>{
+  let finish,writes=0;
+  const panel=directPanel({install:()=>new Promise(resolve=>finish=resolve),request:()=>{writes++;}});
+  await panel.open();const pending=panel.button().props.onClick();panel.unmount();finish({installed:chineseModel});await pending;assert.equal(writes,0);
+});
+test('direct activation preserves current settings on install failure or revision conflict',async()=>{
+  for(const conflict of [false,true]){
+    let writes=0;const panel=directPanel({install:async()=>{if(!conflict)throw Error();return {installed:chineseModel};},request:async op=>{if(op==='saveVector'){writes++;throw Error('stale revision');}return {revision:8,vectorConfig:'newer'};}});
+    await panel.open();assert.ok(panel.button());await panel.button().props.onClick();assert.ok(writes<=(conflict?1:0));const note=panel.controls().find(n=>n.props.role==='status').children.join('');assert.match(note,conflict?/配置版本已变化/:/下载或校验失败/);
+  }
+});
 test('Ollama presets populate the editable model field without network or configuration writes',()=>{
   const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
   const state=[];let cursor=0,render;
-  const react={createElement:(type,props,...children)=>({type,props:props||{},children}),useEffect(){},useState(initial){const n=cursor++;if(!(n in state))state[n]=initial;return [state[n],v=>state[n]=v];}};
+  const react={createElement:(type,props,...children)=>({type,props:props||{},children}),useEffect(){},useRef(initial){const n=cursor++;return state[n]??={current:initial};},useState(initial){const n=cursor++;if(!(n in state))state[n]=initial;return [state[n],v=>state[n]=v];}};
   vm.runInNewContext(source.replace('  function Settings({ request,invoke }) {','  expose(VectorSettings);\n  function Settings({ request,invoke }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
   function tree(){cursor=0;return render({saved:{writable:true,vectorConfig:''},request:assert.fail,invoke:assert.fail});}
   function flat(node){return node&&typeof node==='object'?[node,...node.children.flatMap(flat)]:[];}

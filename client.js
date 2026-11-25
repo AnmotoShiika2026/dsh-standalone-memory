@@ -307,7 +307,9 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     ['qwen3-embedding:0.6b', '639 MB'],
     ['qwen3-embedding:4b', '2.5 GB']
   ]);
-  function VectorSettings({request,invoke,saved,reload,locked}) {
+  function VectorSettings({request,invoke,saved,reload,locked,onActivated}) {
+    const activation=React.useRef(null);
+    React.useEffect(()=>()=>{activation.current=null;},[]);
     const [form,setForm]=React.useState({provider:'none'}),[models,setModels]=React.useState([]),[confirm,setConfirm]=React.useState(false),[busy,setBusy]=React.useState(false),[note,setNote]=React.useState('');
     React.useEffect(()=>{try{setForm(saved.vectorConfig?JSON.parse(saved.vectorConfig):{provider:'none'});}catch{setForm({provider:'invalid'});}setConfirm(false);},[saved]);
     React.useEffect(()=>{let active=true;if(form?.provider==='local')invoke({op:'vectorModels'}).then(r=>{if(active)setModels(Array.isArray(r.models)?r.models:[])}).catch(()=>{if(active)setNote('未能读取本地模型清单。')});return()=>{active=false};},[invoke,form?.provider]);
@@ -323,12 +325,46 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     if(cloud){try{const url=new URL(baseUrl);allowed=url.protocol==='https:'&&!url.username&&!url.password&&!/[\s\\?#@%]/u.test(baseUrl)&&/^[\w./-]*$/u.test(url.pathname)&&! /\/embeddings\/?$/iu.test(url.pathname)&&baseUrl.length<=512&&/^[a-z0-9][a-z0-9._:/-]{0,127}$/iu.test(model)&&form.cloudConsent===true;}catch{allowed=false;}}
     const encoded=provider==='none'?'':JSON.stringify(value);
     async function save(){setBusy(true);try{await request('saveVector',{value:encoded,revision:saved.revision});const actual=await request('read');if(actual.vectorConfig!==encoded)throw Error();setNote('已保存并读回模型配置。');await reload();}catch{setNote('未能确认保存。请重新读取配置后再试。');}finally{setBusy(false);}}
-    async function install(){setConfirm(false);setBusy(true);try{const r=await invoke({op:'vectorInstall',args:{model},confirm:true});if(r.installed!==model)throw Error();const list=await invoke({op:'vectorModels'});setModels(list.models);setNote('模型已安装。保存模型配置后才会用于检索。');}catch{setNote('未能确认安装。请检查网络、存储空间并重新读取模型清单。');}finally{setBusy(false);}}
+    async function activateDirect(){
+      if(activation.current||locked||!saved.writable||!selected)return;
+      const token=Symbol(),current=()=>activation.current===token;
+      activation.current=token;
+      setBusy(true);
+      let ready=selected.installed;
+      try{
+        if(!ready){
+          const result=await invoke({op:'vectorInstall',args:{model},confirm:true});
+          if(!current())return;
+          if(result.installed!==model)throw Error();
+          ready=true;
+          setModels(list=>list.map(item=>item.model===model?{...item,installed:true}:item));
+        }
+        await request('saveVector',{value:encoded,revision:saved.revision});
+        const actual=await request('read');
+        if(!current())return;
+        if(actual.vectorConfig!==encoded){setNote('配置版本已变化，请重新读取后再启用。');return;}
+        onActivated(actual);
+        setNote('已启用 '+model);
+      }catch{
+        if(!current())return;
+        if(!ready){setNote('模型下载或校验失败。请检查网络与磁盘空间。');return;}
+        let message='模型已安装，未能确认启用。请重新读取配置。';
+        try{
+          const actual=await request('read');
+          if(!current())return;
+          if(actual.vectorConfig===encoded){onActivated(actual);message='已启用 '+model;}
+          else if(actual.revision!==saved.revision)message='模型已安装，配置版本已变化。请重新读取后再启用。';
+        }catch{}
+        if(current())setNote(message);
+      }finally{if(current()){activation.current=null;setBusy(false);}}
+    }
     return h('fieldset',{disabled:busy||locked||!saved.writable,style:panelStyle},h('legend',null,'语义检索模型'),h('label',null,'模型来源 ',h('select',{value:provider||'invalid',onChange:e=>{const p=e.target.value;update(p==='ollama'?{provider:p,model:'bge-m3'}:p==='local'?{provider:p,model:'bpemb/zh-wiki-10k-50d'}:{provider:p});}},!['none','local','ollama','openai'].includes(provider)&&h('option',{value:'invalid'},'配置无效，请重新选择'),h('option',{value:'none'},'未配置（沿用内置检索）'),h('option',{value:'local'},'本机直接运行（中文优先）'),h('option',{value:'ollama'},'本机 Ollama'),h('option',{value:'openai'},'云端 · OpenAI 兼容'))),
-      local&&h('div',null,h('p',null,'中文建议选 BPEmb 中文子词模型。Potion 2M 和 4M 适用于英文。安装后均可在本机 CPU 离线运行。'),h('label',null,'选择本地模型 ',h('select',{value:model,onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'请选择…'),...models.map(x=>h('option',{key:x.model,value:x.model},x.model,chineseDirectModels.has(x.model)?'（中文，约 '+chineseDirectModels.get(x.model)+'）':'',x.installed?'（已安装）':'（未安装）')))),selected&&!selected.installed&&h('div',null,confirm?h('div',null,h('p',null,'将联网下载并校验 ',model,' 到当前 profile，不会发送对话内容。',chineseDirectModels.has(model)?'下载来源为 bpemb.h-its.org，合计约 '+chineseDirectModels.get(model)+'。':''),h('button',{type:'button',onClick:()=>setConfirm(false)},'取消'),' ',h('button',{type:'button',onClick:install},'确认下载并安装')):h('button',{type:'button',onClick:()=>setConfirm(true)},'安装所选模型'))),
+      local&&h('div',null,h('p',null,'中文建议选 BPEmb 中文子词模型。Potion 2M 和 4M 适用于英文。安装后均可在本机 CPU 离线运行。'),h('label',null,'选择本地模型 ',h('select',{value:model,onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'请选择…'),...models.map(x=>h('option',{key:x.model,value:x.model},x.model,chineseDirectModels.has(x.model)?'（中文，约 '+chineseDirectModels.get(x.model)+'）':'',x.installed?'（已安装）':'（未安装）')))),selected&&h('div',null,
+        h('p',null,chineseDirectModels.has(model)?'来源 bpemb.h-its.org，下载约 '+chineseDirectModels.get(model):'来源 hf-mirror.com，下载约 '+(model==='minishlab/potion-base-2M'?'8.2 MB':'15.8 MB'),'。',selected.installed?'模型已安装，可以直接启用。':'点击后将下载并校验文件，通过后在当前 profile 启用。'),
+        h('button',{type:'button',onClick:activateDirect,disabled:selected.installed&&saved.vectorConfig===encoded},selected.installed?(saved.vectorConfig===encoded?'已启用':'启用此模型'):'下载并启用'))),
       ollama&&h('div',null,h('p',null,'连接本机已运行的 Ollama（127.0.0.1:11434）。中文及多语检索建议 bge-m3。'),h('label',null,'推荐预设 ',h('select',{value:ollamaPresets.has(model)?model:'',onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'自选模型'),...Array.from(ollamaPresets,([id,size])=>h('option',{key:id,value:id},id,'（中文及多语，约 ',size,'）')))),h('button',{type:'button',onClick:refreshOllama},'读取已安装模型'),ollamaModels.length>0&&h('label',null,' 已安装模型 ',h('select',{value:ollamaModels.some(x=>x.model===model)?model:'',onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'请选择…'),...ollamaModels.map(x=>h('option',{key:x.model,value:x.model},x.model)))),h('label',null,' 模型 ID ',h('input',{value:model,maxLength:128,onChange:e=>update({provider,model:e.target.value})})),h('div',null,confirm?h('div',null,h('p',null,'将让本机 Ollama 联网拉取 ',model,'。',ollamaPresets.has(model)?'模型约 '+ollamaPresets.get(model)+'。':'请预留磁盘空间。','不发送对话内容，也不会改变已保存的模型配置。'),h('button',{type:'button',onClick:()=>setConfirm(false)},'取消'),' ',h('button',{type:'button',onClick:pull},'确认拉取模型')):h('button',{type:'button',disabled:!ollamaName,onClick:()=>setConfirm(true)},'拉取此模型'))),
       cloud&&h('div',null,h('p',null,'每次使用云端语义检索，检索词及经核验的候选原话片段将发送到下列服务。服务方可能留存这些文本。配置适用于此 profile 下所有工作区。'),h('label',null,'HTTPS API 基础地址 ',h('input',{type:'url',placeholder:'https://example.com/v1',maxLength:512,value:baseUrl,onChange:e=>update({...form,baseUrl:e.target.value,cloudConsent:false})})),h('label',null,' 嵌入模型 ID ',h('input',{maxLength:128,value:model,onChange:e=>update({...form,model:e.target.value,cloudConsent:false})})),h('p',null,'如宿主设置了 DSH_MEMORY_EMBEDDING_API_KEY，该密钥也会发送到此地址。请勿在地址中填写密钥。'),h('label',null,h('input',{type:'checkbox',checked:form.cloudConsent===true,onChange:e=>update({...form,cloudConsent:e.target.checked})}),' 我同意将上述内容发送到此服务')),
-      h('div',{className:'stm-toolbar'},h('button',{type:'button',disabled:!allowed||saved.vectorConfig===encoded,onClick:save},'保存模型配置')),h('p',{role:'status'},busy?'正在等待宿主回执…':note));
+      !local&&h('div',{className:'stm-toolbar'},h('button',{type:'button',disabled:!allowed||saved.vectorConfig===encoded,onClick:save},'保存模型配置')),h('p',{role:'status'},busy?'正在等待宿主回执…':note));
   }
   function Settings({ request,invoke }) {
     const [saved, setSaved] = React.useState(null), [draft, setDraft] = React.useState(null);
@@ -367,7 +403,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('button', { type: 'button', disabled: busy, onClick: () => sync(false) }, dirty ? '放弃更改并重新读取' : '重新读取')),
       h('p', { role: 'status' }, busy ? '正在与宿主同步…' : notice || (dirty ? '有尚未保存的更改。' : '')),
       error && h('p', { role: 'alert' }, error, '。请重新读取后再试。'),
-      saved && h(VectorSettings,{request,invoke,saved,reload:()=>sync(false),locked:busy}));
+      saved && h(VectorSettings,{request,invoke,saved,reload:()=>sync(false),locked:busy,onActivated:actual=>setSaved(previous=>previous&&previous.revision<=actual.revision?actual:previous)}));
   }
   return { inject: ['slots', 'connection', 'remote', 'remote.settings'], apply(ctx) {
     const slots = ctx.get('slots');
