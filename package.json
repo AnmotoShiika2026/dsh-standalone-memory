@@ -1,6 +1,6 @@
 {
   "name": "dsh-standalone-memory",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "license": "Apache-2.0",
   "description": "Project-scoped offline memory with source-checked quotations for DeepSeek Harness",
   "type": "module",
@@ -37,6 +37,7 @@
     "archive-scope.mjs",
     "archive-store.cjs",
     "embedding-provider.mjs",
+    "ollama-provider.mjs",
     "local-model.mjs",
     "semantic-host.mjs",
     "semantic.cjs",

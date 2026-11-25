@@ -13,6 +13,7 @@ import { registerHistory } from './history.mjs';
 import { registerArchive } from './archive-host.mjs';
 import { registerSemantic } from './semantic-host.mjs';
 import {createEmbeddingRank} from './embedding-provider.mjs';
+import {createOllama} from './ollama-provider.mjs';
 import {LOCAL_MODELS,embedLocalModel,listLocalModels,installLocalModel} from './local-model.mjs';
 import policy from './auto-policy.cjs';
 import {profileImportPolicy} from './import-policy.mjs';
@@ -90,15 +91,16 @@ export function apply(ctx,config={}){
   const pc=ctx.get('profileContext'),owner=pc?.name;
   const modelRoot=()=>{const current=ctx.get('profileContext');if(!owner||current?.name!==owner||current?.dir!==pc.dir)throw Error('Profile changed');return path.join(path.dirname(selector.locate(current)),'..','direct-models');};
   const directModel={models:LOCAL_MODELS,list:()=>listLocalModels({root:modelRoot()}),install:(model,signal)=>installLocalModel(model,{root:modelRoot(),confirm:true,signal})};
+  const ollama=createOllama();
   let builtin;
-  const rank=createEmbeddingRank(()=>config.vector,(q,rows,opts)=>(builtin??=selector.select(pc).rank)(q,rows,opts),{localEmbed:(model,input,{signal})=>embedLocalModel(model,input,{root:modelRoot(),signal})});
+  const rank=createEmbeddingRank(()=>config.vector,(q,rows,opts)=>(builtin??=selector.select(pc).rank)(q,rows,opts),{ollama,localEmbed:(model,input,{signal})=>embedLocalModel(model,input,{root:modelRoot(),signal})});
   const openStore=c=>new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{sessionId:config.sessionIsolation===true?c.session.id:null,actorId:c.session.id});
   const consoleScope=createLoadedDirectory(ctx);
   const withStore=(s,write,fn)=>{const cold=consoleScope.directory.owns(s);if(!s||!cold&&ctx.sessions.get(s.id)!==s)throw Error('A current host session is required.');const c=context(ctx,{agent:{id:s.id}},cold?s:undefined),file=path.join(c.dir,c.token+'.sqlite');if(!write&&!fs.existsSync(file))return undefined;fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{const result=fn(db);if(result instanceof Promise)return result.then(value=>{if(config.sessionIsolation!==true&&db.isolated!==db.sessionSelected(s.id))throw Error('Session isolation changed.');return value;}).finally(()=>db.close());db.close();return result;}catch(e){db.close();throw e;}};
   const current=registerAutomatic(ctx,config,withStore,isImportCommand);
   const getImportSince=profileImportPolicy(ctx.get('profileContext')?.name,config.conversationArchive!==false);
   // No tool registration or headless fallback: management is reachable only via the optional owner UI transport.
-  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,sourceFor,verifySource,describeClaim,rank,config,directModel,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
+  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
   if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>ctx.get('profileContext')?.name,rank,config.sessionIsolation===true);

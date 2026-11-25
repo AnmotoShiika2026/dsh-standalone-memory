@@ -4,10 +4,12 @@
 !/RELEASE-v0.11.2.md
 !/AGENTS.md
 !/embedding-provider.mjs
+!/ollama-provider.mjs
 !/local-model.mjs
 !/tests/
 !/tests/direct-model.test.mjs
 !/tests/vector-search.test.mjs
+!/tests/ollama-provider.test.mjs
 !/tests/vector-panel.test.mjs
 !/tests/vector-package.test.mjs
 !/LICENSE

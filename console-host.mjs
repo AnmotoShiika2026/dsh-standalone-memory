@@ -1,6 +1,7 @@
 // Owner UI application service. Not a model tool; only a host-verified UI adapter may mount it.
 import fs from 'node:fs';import path from 'node:path';import policy from './auto-policy.cjs';
 import {groupedRequest,groupedOps} from './grouped-console.mjs';import {profileReceipts,nativeDirectory} from './profile-directory.mjs';
+import {validOllamaModel} from './ollama-provider.mjs';
 import {nativeUserText,nativeUserAppend} from './native-user.mjs';
 import {policyReadDenied} from './forget-host.mjs';import {consoleHistory} from './history.mjs';import {verifySemantic,rankVerified} from './semantic-host.mjs';import {verified as archiveText} from './archive-host.mjs';import {importSelected} from './import-host.mjs';
 const spec={sessions:'page',status:'',archiveOn:'',archiveOff:'',archiveResume:'',import:'',clear:'',memories:'page',search:'query',read:'id offset',correct:'id summary keywords',forget:'id',save:'text summary keywords',archive:'from to role page',archiveGet:'id from to role offset',archiveForget:'id from to role',forgetExact:'text',history:'query',semantic:'query',current:'query'};
@@ -15,8 +16,17 @@ export function createLoadedDirectory(ctx){return nativeDirectory(ctx,profileRec
 const noStatus={enabled:true,since:0,epoch:'default-daily',assistantGuarded:false};
 const status=(db,config)=>({...db?.archiveStatus()??noStatus,profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,isolated:config.sessionIsolation===true||db?.isolated===true});
 const date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
-export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,getSince=()=>null,directModel}){let pulling=false;return async (request,signal)=>{
+export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,getSince=()=>null,directModel,ollama}){let pulling=false;return async (request,signal)=>{
  try{if(!plain(request)||Object.keys(request).some(k=>!['op','sessionId','args','confirm'].includes(k)))return fail('invalid_request');const {op,sessionId,confirm,args:a={}}=request;
+ if(op==='ollamaModels'){
+   if(sessionId!==undefined||confirm!==undefined||!plain(a)||Object.keys(a).length)return fail('invalid_request');
+   return ollama?ok({models:await ollama.list(signal)}):fail('unavailable');
+ }
+ if(op==='ollamaPull'){
+   if(sessionId!==undefined||!plain(a)||Object.keys(a).length!==1||!Object.hasOwn(a,'model')||!validOllamaModel(a.model))return fail('invalid_request');
+   if(confirm!==true)return fail('confirmation_required');if(!ollama)return fail('unavailable');if(pulling)return fail('install_busy');pulling=true;
+   try{const r=await ollama.pull(a.model,{confirm:true,signal});return r?.ok===true&&r.model===a.model?ok({installed:a.model}):fail('install_failed');}catch{return fail('install_failed');}finally{pulling=false;}
+ }
  if(op==='vectorModels'){
    if(sessionId!==undefined||confirm!==undefined||!plain(a)||Object.keys(a).length)return fail('invalid_request');
    return directModel?ok({models:await directModel.list()}):fail('unavailable');
