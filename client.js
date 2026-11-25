@@ -155,11 +155,11 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       busy&&h('p',{role:'status'},'正在等待宿主回执…'),err&&h('p',{role:'alert'},'未能确认操作：',err),
       out!==null&&h('section',{'aria-label':'宿主回执',style:panelStyle},h('strong',null,'宿主回执'),h('div',{style:outputStyle},...lines.map((line,i)=>h('p',{key:i},line))),...recordRows.map(row=>h('div',{key:row.id,style:{margin:'6px 0',overflowWrap:'anywhere'}},row.id,' ',button('选取并查看',()=>pickRecord(row.id,op==='archive'?'archiveGet':'read')),op!=='archive'&&button('选取并修改',()=>pickRecord(row.id,'correct')),op!=='archive'&&button('选取并删除',()=>pickRecord(row.id,'forget')))),Number.isSafeInteger(out.nextPage)&&button('下一页结果',()=>{const a={...args(),page:out.nextPage};setForm({...form,page:out.nextPage});dispatch({op,sessionId:sid,args:a})}),Number.isSafeInteger(out.nextOffset)&&button('继续读取正文',()=>{const a={...args(),offset:out.nextOffset};setForm({...form,offset:out.nextOffset});dispatch({op,sessionId:sid,args:a})}),button('隐藏回执',()=>setOut(null))));
   }
-  const tabTitles={home:'主页',settings:'常规设置',legacy:'导入旧对话',isolation:'会话记忆隔离',main:'查询及其他'};
+  const tabTitles={home:'主页',settings:'常规设置',models:'语义模型选择',legacy:'导入旧对话',isolation:'会话记忆隔离',main:'查询及其他'};
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
-  const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],legacy:['历史迁移','把所选旧会话的可见原文复制到本地归档。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。')),
+  const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','把所选旧会话的可见原文复制到本地归档。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话 v0.13.2'),h('p',null,'保存值得留下的说法，需要时回到出处核对。')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
@@ -285,7 +285,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('style',null,css),h('h2',null,'原话记忆'),h('div',{role:'tablist','aria-label':'原话记忆导航',className:'stm-tabs'},...Object.entries(tabTitles).map(([key,title],i,entries)=>h('button',{key,type:'button',role:'tab',id:'stm-tab-'+key,'aria-controls':'stm-tabpanel','aria-selected':tab===key,tabIndex:tab===key?0:-1,disabled:writing.current,onClick:()=>switchTab(key),onKeyDown:e=>{const n=entries.length,j={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];if(j===undefined)return;e.preventDefault();e.currentTarget.parentNode.children[j].focus();switchTab(entries[j][0])}},title))),
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
         tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),h('p',null,pageInfo[tab][1])),
-          tab==='settings'?h(Settings,{request,invoke}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&ready&&h(DataActions,{invoke,catalog}))),
+          tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&ready&&h(DataActions,{invoke,catalog}))),
         grouped&&h('section',null,h('p',null,isolation?'勾选需要单独保存记忆的会话。保存只修改有变化的会话；全局隔离开启时仍优先生效。':'选择要复制可见原文的旧会话。只写入本地归档，不写精选记忆。'),
           filterFields(name,workspace,v=>{setPending(null);setName(v)},v=>{setPending(null);setWorkspace(v)},clear,busy),
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
@@ -366,7 +366,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       cloud&&h('div',null,h('p',null,'每次使用云端语义检索，检索词及经核验的候选原话片段将发送到下列服务。服务方可能留存这些文本。配置适用于此 profile 下所有工作区。'),h('label',null,'HTTPS API 基础地址 ',h('input',{type:'url',placeholder:'https://example.com/v1',maxLength:512,value:baseUrl,onChange:e=>update({...form,baseUrl:e.target.value,cloudConsent:false})})),h('label',null,' 嵌入模型 ID ',h('input',{maxLength:128,value:model,onChange:e=>update({...form,model:e.target.value,cloudConsent:false})})),h('p',null,'如宿主设置了 DSH_MEMORY_EMBEDDING_API_KEY，该密钥也会发送到此地址。请勿在地址中填写密钥。'),h('label',null,h('input',{type:'checkbox',checked:form.cloudConsent===true,onChange:e=>update({...form,cloudConsent:e.target.checked})}),' 我同意将上述内容发送到此服务')),
       !local&&h('div',{className:'stm-toolbar'},h('button',{type:'button',disabled:!allowed||saved.vectorConfig===encoded,onClick:save},'保存模型配置')),h('p',{role:'status'},busy?'正在等待宿主回执…':note));
   }
-  function Settings({ request,invoke }) {
+  function Settings({ request,invoke,modelsOnly }) {
     const [saved, setSaved] = React.useState(null), [draft, setDraft] = React.useState(null);
     const [busy, setBusy] = React.useState(true), [error, setError] = React.useState(''), [notice, setNotice] = React.useState('');
     const seq = React.useRef(0);
@@ -390,6 +390,12 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       } finally { if (seq.current === run) setBusy(false); }
     }
     React.useEffect(() => { sync(false); return () => { ++seq.current; }; }, [request]);
+    if(modelsOnly)return h('section',{className:'stm-box'},
+      saved&&h(VectorSettings,{request,invoke,saved,reload:()=>sync(false),locked:busy,onActivated:actual=>setSaved(previous=>previous&&previous.revision<=actual.revision?actual:previous)}),
+      saved&&!saved.writable&&h('p',{role:'status'},'此宿主没有可写的配置文档。只能查看，不能保存。'),
+      busy&&h('p',{role:'status'},'正在读取模型配置…'),
+      error&&h('p',{role:'alert'},error),
+      h('button',{type:'button',disabled:busy,onClick:()=>sync(false)},'重新读取模型配置'));
     const dirty = !!saved && fields.some(([k]) => saved[k] !== draft[k]);
     return h('section',{className:'stm-box'},
       h('p', null, '以下是已保存的配置；插件开关更改后须重启此 profile 的 DSH 实例才生效。配置适用于当前 DSH profile 的所有工作区。设置不会覆盖单个工作区的关闭决定。'),
@@ -402,8 +408,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('div',{className:'stm-toolbar'},h('button', { type: 'button', disabled: busy || !saved?.writable || !dirty, onClick: () => sync(true) }, '保存更改'), ' ',
       h('button', { type: 'button', disabled: busy, onClick: () => sync(false) }, dirty ? '放弃更改并重新读取' : '重新读取')),
       h('p', { role: 'status' }, busy ? '正在与宿主同步…' : notice || (dirty ? '有尚未保存的更改。' : '')),
-      error && h('p', { role: 'alert' }, error, '。请重新读取后再试。'),
-      saved && h(VectorSettings,{request,invoke,saved,reload:()=>sync(false),locked:busy,onActivated:actual=>setSaved(previous=>previous&&previous.revision<=actual.revision?actual:previous)}));
+      error && h('p', { role: 'alert' }, error, '。请重新读取后再试。'));
   }
   return { inject: ['slots', 'connection', 'remote', 'remote.settings'], apply(ctx) {
     const slots = ctx.get('slots');

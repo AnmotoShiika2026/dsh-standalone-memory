@@ -1,6 +1,29 @@
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+test('home title carries the package version and the model page immediately follows general settings',()=>{
+  const pkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+  const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
+  let home,titles;
+  const react={createElement:(type,props,...children)=>({type,children})};
+  vm.runInNewContext(source.replace('  function Console({invoke,request}){','  expose(Home,tabTitles);\n  function Console({invoke,request}){'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:(a,b)=>{home=a;titles=b;}});
+  const title=home().children[0].children.find(node=>node.type==='h3');
+  assert.equal(title.children.join(''),'让记忆回到原话 v'+pkg.version);
+  const tabs=Object.values(titles);assert.equal(tabs[tabs.indexOf('常规设置')+1],'语义模型选择');
+});
+test('general and model tabs mount separate controls and opening either page only reads settings',async()=>{
+  const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
+  for(const modelsOnly of [true,false]){
+    const slots=[],effects=[],calls=[];let cursor,Settings,VectorSettings;
+    const react={createElement:(type,props,...children)=>({type,children}),useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>slots[i]=v];},useRef(initial){return slots[cursor++]??={current:initial};},useEffect(fn){if(!slots[cursor++]){slots[cursor-1]=true;effects.push(fn);}}};
+    vm.runInNewContext(source.replace("  return { inject: ['slots'","  expose(Settings,VectorSettings);\n  return { inject: ['slots'"),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:(a,b)=>{Settings=a;VectorSettings=b;}});
+    const request=async op=>{calls.push(op);return {writable:true,revision:1,vectorConfig:''};};
+    function render(){cursor=0;return Settings({modelsOnly,request,invoke:assert.fail});}
+    function flat(n){return n&&typeof n==='object'?[n,...n.children.flatMap(flat)]:[];}
+    render();assert.deepEqual(calls,[]);effects.splice(0).forEach(fn=>fn());await new Promise(resolve=>setImmediate(resolve));
+    const nodes=flat(render());assert.deepEqual(calls,['read']);assert.equal(nodes.some(n=>n.type===VectorSettings),modelsOnly);assert.equal(nodes.some(n=>n.children.includes('插件开关')),!modelsOnly);
+  }
+});
 const chineseModel='bpemb/zh-wiki-10k-50d';
 function directPanel({installed=false,install,request}) {
   const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
@@ -11,7 +34,7 @@ function directPanel({installed=false,install,request}) {
     useRef(initial){const i=cursor++;return slots[i]??={current:initial};},
     useEffect(fn,deps){const i=cursor++;if(!slots[i]||deps.some((v,n)=>v!==slots[i][n])){slots[i]=deps;effects.push(fn);}}
   };
-  vm.runInNewContext(source.replace('  function Settings({ request,invoke }) {','  expose(VectorSettings);\n  function Settings({ request,invoke }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
+  vm.runInNewContext(source.replace('  function Settings({ request,invoke,modelsOnly }) {','  expose(VectorSettings);\n  function Settings({ request,invoke,modelsOnly }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
   const saved={revision:7,writable:true,vectorConfig:''};
   const props={saved,reload:async()=>{},onActivated:()=>{},request,invoke:async action=>action.op==='vectorModels'?{models:[{model:chineseModel,installed}]}:install(action)};
   function flat(node){return node&&typeof node==='object'?[node,...node.children.flatMap(flat)]:[];}
@@ -40,7 +63,7 @@ test('Ollama presets populate the editable model field without network or config
   const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
   const state=[];let cursor=0,render;
   const react={createElement:(type,props,...children)=>({type,props:props||{},children}),useEffect(){},useRef(initial){const n=cursor++;return state[n]??={current:initial};},useState(initial){const n=cursor++;if(!(n in state))state[n]=initial;return [state[n],v=>state[n]=v];}};
-  vm.runInNewContext(source.replace('  function Settings({ request,invoke }) {','  expose(VectorSettings);\n  function Settings({ request,invoke }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
+  vm.runInNewContext(source.replace('  function Settings({ request,invoke,modelsOnly }) {','  expose(VectorSettings);\n  function Settings({ request,invoke,modelsOnly }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
   function tree(){cursor=0;return render({saved:{writable:true,vectorConfig:''},request:assert.fail,invoke:assert.fail});}
   function flat(node){return node&&typeof node==='object'?[node,...node.children.flatMap(flat)]:[];}
   const controls=()=>flat(tree());controls().find(x=>x.type==='select').props.onChange({target:{value:'ollama'}});
