@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const React = require('react');
   const h = React.createElement;
   const fields = [
+
     ['conversationArchive', '对话归档', '保存符合条件的用户原文和已完成的助手可见回复。工作区已关闭时，打开这里也不会恢复归档。'],
     ['autoCapture', '自动收录', '从符合条件的新消息收录精选记忆；关闭不删除已有笔记。'],
     ['autoRecall', '自动召回', '在适用的问题中提示助手查找已有记忆。'],
@@ -11,7 +12,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   ];
   function valid(data) {
     if (!data || !fields.every(([key]) => typeof data[key] === 'boolean')) throw new Error('宿主未返回完整配置');
-    return Object.fromEntries(fields.map(([key]) => [key, data[key]]));
+    return {...Object.fromEntries(fields.map(([key]) => [key, data[key]])),vectorConfig:typeof data.vectorConfig==='string'?data.vectorConfig:''};
   }
   // Only catalog metadata loads automatically. Data actions do not run on mount, selection, tab changes or input edits.
   const groups = {
@@ -284,7 +285,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('style',null,css),h('h2',null,'原话记忆'),h('div',{role:'tablist','aria-label':'原话记忆导航',className:'stm-tabs'},...Object.entries(tabTitles).map(([key,title],i,entries)=>h('button',{key,type:'button',role:'tab',id:'stm-tab-'+key,'aria-controls':'stm-tabpanel','aria-selected':tab===key,tabIndex:tab===key?0:-1,disabled:writing.current,onClick:()=>switchTab(key),onKeyDown:e=>{const n=entries.length,j={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];if(j===undefined)return;e.preventDefault();e.currentTarget.parentNode.children[j].focus();switchTab(entries[j][0])}},title))),
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
         tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),h('p',null,pageInfo[tab][1])),
-          tab==='settings'?h(Settings,{request}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&ready&&h(DataActions,{invoke,catalog}))),
+          tab==='settings'?h(Settings,{request,invoke}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&ready&&h(DataActions,{invoke,catalog}))),
         grouped&&h('section',null,h('p',null,isolation?'勾选需要单独保存记忆的会话。保存只修改有变化的会话；全局隔离开启时仍优先生效。':'选择要复制可见原文的旧会话。只写入本地归档，不写精选记忆。'),
           filterFields(name,workspace,v=>{setPending(null);setName(v)},v=>{setPending(null);setWorkspace(v)},clear,busy),
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
@@ -297,7 +298,25 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
           h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit)))),
         busy&&h('p',{role:'status'},'正在等待宿主回执…'),catalogIssue&&h('p',{role:'alert'},catalogIssue),message&&h('p',{role:'status',style:outputStyle},message)))
   }
-  function Settings({ request }) {
+  function VectorSettings({request,invoke,saved,reload,locked}) {
+    const [form,setForm]=React.useState({provider:'none'}),[models,setModels]=React.useState([]),[confirm,setConfirm]=React.useState(false),[busy,setBusy]=React.useState(false),[note,setNote]=React.useState('');
+    React.useEffect(()=>{try{setForm(saved.vectorConfig?JSON.parse(saved.vectorConfig):{provider:'none'});}catch{setForm({provider:'invalid'});}setConfirm(false);},[saved]);
+    React.useEffect(()=>{let active=true;if(form?.provider==='local')invoke({op:'vectorModels'}).then(r=>{if(active)setModels(Array.isArray(r.models)?r.models:[])}).catch(()=>{if(active)setNote('未能读取本地模型清单。')});return()=>{active=false};},[invoke,form?.provider]);
+    const provider=form?.provider,model=form?.model||'',baseUrl=form?.baseUrl||'',cloud=provider==='openai',local=provider==='local';
+    const update=next=>{setForm(next);setNote('');setConfirm(false);};
+    const selected=models.find(x=>x.model===model);
+    const value=local?{provider,model}:cloud?{provider,model,baseUrl,cloudConsent:form.cloudConsent===true}:{provider:'none'};
+    let allowed=local?!!selected?.installed:provider==='none';
+    if(cloud){try{const url=new URL(baseUrl);allowed=url.protocol==='https:'&&!url.username&&!url.password&&!/[\s\\?#@%]/u.test(baseUrl)&&/^[\w./-]*$/u.test(url.pathname)&&! /\/embeddings\/?$/iu.test(url.pathname)&&baseUrl.length<=512&&/^[a-z0-9][a-z0-9._:/-]{0,127}$/iu.test(model)&&form.cloudConsent===true;}catch{allowed=false;}}
+    const encoded=provider==='none'?'':JSON.stringify(value);
+    async function save(){setBusy(true);try{await request('saveVector',{value:encoded,revision:saved.revision});const actual=await request('read');if(actual.vectorConfig!==encoded)throw Error();setNote('已保存并读回模型配置。');await reload();}catch{setNote('未能确认保存。请重新读取配置后再试。');}finally{setBusy(false);}}
+    async function install(){setConfirm(false);setBusy(true);try{const r=await invoke({op:'vectorInstall',args:{model},confirm:true});if(r.installed!==model)throw Error();const list=await invoke({op:'vectorModels'});setModels(list.models);setNote('模型已安装。保存模型配置后才会用于检索。');}catch{setNote('未能确认安装。请检查网络、存储空间并重新读取模型清单。');}finally{setBusy(false);}}
+    return h('fieldset',{disabled:busy||locked||!saved.writable,style:panelStyle},h('legend',null,'语义检索模型'),h('label',null,'模型来源 ',h('select',{value:provider||'invalid',onChange:e=>update({provider:e.target.value})},!['none','local','openai'].includes(provider)&&h('option',{value:'invalid'},'配置无效，请重新选择'),h('option',{value:'none'},'未配置（沿用内置检索）'),h('option',{value:'local'},'本机直接运行'),h('option',{value:'openai'},'云端 · OpenAI 兼容'))),
+      local&&h('div',null,h('p',null,'2M 和 4M 都是英文轻量模型，在本机 CPU 上运行，安装后检索无需联网。需要其他语言的模型时，可在云端选项填写服务商支持的模型 ID。'),h('label',null,'选择本地模型 ',h('select',{value:model,onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'请选择…'),...models.map(x=>h('option',{key:x.model,value:x.model},x.model,x.installed?'（已安装）':'（未安装）')))),selected&&!selected.installed&&h('div',null,confirm?h('div',null,h('p',null,'将从 Hugging Face 下载 ',model,' 到当前 profile，不会发送对话内容。'),h('button',{type:'button',onClick:()=>setConfirm(false)},'取消'),' ',h('button',{type:'button',onClick:install},'确认下载并安装')):h('button',{type:'button',onClick:()=>setConfirm(true)},'安装所选模型'))),
+      cloud&&h('div',null,h('p',null,'每次使用云端语义检索，检索词及经核验的候选原话片段将发送到下列服务。服务方可能留存这些文本。配置适用于此 profile 下所有工作区。'),h('label',null,'HTTPS API 基础地址 ',h('input',{type:'url',placeholder:'https://example.com/v1',maxLength:512,value:baseUrl,onChange:e=>update({...form,baseUrl:e.target.value,cloudConsent:false})})),h('label',null,' 嵌入模型 ID ',h('input',{maxLength:128,value:model,onChange:e=>update({...form,model:e.target.value,cloudConsent:false})})),h('p',null,'如宿主设置了 DSH_MEMORY_EMBEDDING_API_KEY，该密钥也会发送到此地址。请勿在地址中填写密钥。'),h('label',null,h('input',{type:'checkbox',checked:form.cloudConsent===true,onChange:e=>update({...form,cloudConsent:e.target.checked})}),' 我同意将上述内容发送到此服务')),
+      h('div',{className:'stm-toolbar'},h('button',{type:'button',disabled:!allowed||saved.vectorConfig===encoded,onClick:save},'保存模型配置')),h('p',{role:'status'},busy?'正在等待宿主回执…':note));
+  }
+  function Settings({ request,invoke }) {
     const [saved, setSaved] = React.useState(null), [draft, setDraft] = React.useState(null);
     const [busy, setBusy] = React.useState(true), [error, setError] = React.useState(''), [notice, setNotice] = React.useState('');
     const seq = React.useRef(0);
@@ -323,7 +342,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     React.useEffect(() => { sync(false); return () => { ++seq.current; }; }, [request]);
     const dirty = !!saved && fields.some(([k]) => saved[k] !== draft[k]);
     return h('section',{className:'stm-box'},
-      h('p', null, '以下是已保存的配置；更改后须重启此 profile 的 DSH 实例才生效。配置适用于当前 DSH profile 的所有工作区。设置不会覆盖单个工作区的关闭决定。'),
+      h('p', null, '以下是已保存的配置；插件开关更改后须重启此 profile 的 DSH 实例才生效。配置适用于当前 DSH profile 的所有工作区。设置不会覆盖单个工作区的关闭决定。'),
       saved && !saved.writable && h('p', {role:'status'}, '此宿主没有可写的配置文档。只能查看，不能保存。'),
       h('fieldset', { disabled: busy || !saved?.writable, style: { border: 0, padding: 0, margin: 0 } },
         h('legend', null, '插件开关'),
@@ -333,7 +352,8 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('div',{className:'stm-toolbar'},h('button', { type: 'button', disabled: busy || !saved?.writable || !dirty, onClick: () => sync(true) }, '保存更改'), ' ',
       h('button', { type: 'button', disabled: busy, onClick: () => sync(false) }, dirty ? '放弃更改并重新读取' : '重新读取')),
       h('p', { role: 'status' }, busy ? '正在与宿主同步…' : notice || (dirty ? '有尚未保存的更改。' : '')),
-      error && h('p', { role: 'alert' }, error, '。请重新读取后再试。'));
+      error && h('p', { role: 'alert' }, error, '。请重新读取后再试。'),
+      saved && h(VectorSettings,{request,invoke,saved,reload:()=>sync(false),locked:busy}));
   }
   return { inject: ['slots', 'connection', 'remote', 'remote.settings'], apply(ctx) {
     const slots = ctx.get('slots');
@@ -346,6 +366,10 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       const connection = ctx.get('connection');
       if (!connection.isLoopback) throw new Error('仅允许从本机 DSH 读取或更改配置');
       const api = ctx.remote.settings;
+      if (op === 'saveVector') {
+        if(typeof payload.value!=='string'||!Number.isSafeInteger(payload.revision)) throw new Error('invalid_vector_config');
+        return unwrap(await api.mutate(ns,[{op:'set',path:['vectorConfig'],value:payload.value}],payload.revision));
+      }
       if (op === 'save') {
         const patch = Object.fromEntries(fields.filter(([key]) => payload.values[key] !== payload.expected[key]).map(([key]) => [key, payload.values[key]]));
         const ops = Object.entries(patch).map(([key, value]) => ({op:'set', path:[key], value}));
