@@ -1,4 +1,4 @@
-import path from 'node:path';
+import path from 'node:path';import {ImportReadLimit} from './profile-directory.mjs';
 import {nativeUserAppend,nativeUserText} from './native-user.mjs';import {importSelected} from './import-host.mjs';
 const ok=data=>({ok:true,data}),fail=error=>({ok:false,error});
 const pageOf=(rows,page)=>({items:rows.slice((page-1)*20,page*20),page,nextPage:page*20<rows.length?page+1:null});
@@ -33,14 +33,14 @@ export async function groupedRequest(op,request,a,{directory,use,manualImport,si
    const row=rows[i],one=async()=>{
     if(signal?.aborted)return {status:'stale_session'};if(config.conversationArchive===false)return {status:'disabled'};
     if(manual(id)?!manualImport||!row||!['profile_unverified','derived_session'].includes(row.reason):row?.actionable!==true)return {status:row?.reason??'session_unavailable'};
-    const s=manual(id)?await directory.resolveManual(row,tokens[id],signal):await directory.resolve(row);
+    const s=manual(id)?await directory.resolveManual(row,tokens[id],signal):await directory.resolve(row,{forImport:true,abort:signal});
     if(!s||s.id!==id||!Number.isSafeInteger(s.seq)||s.seq<0)return {status:'session_unavailable'};
     if(!(manual(id)?await directory.recheckManual(s):await directory.recheck(s))||!(manual(id)?directory.validManual(s):directory.valid(s))||signal?.aborted)return {status:'stale_session'};
     if(config.conversationArchive===false)return {status:'disabled'};return manual(id)?manualImport(s):use(s,true,db=>importSelected(s,db,getSince));
    };
-   let r;try{r=await one();}catch{r={status:'unavailable'};}items.push({id,status:r.status,inserted:r.inserted??0,referenceCount:r.referenceCount??0,skippedCount:r.skippedCount??0});
+   let r;try{r=await one();}catch(e){r={status:e instanceof ImportReadLimit?'limit':signal?.aborted?'stale_session':e?.name==='TimeoutError'?'timeout':'unavailable'};}items.push({id,status:r.status,inserted:r.inserted??0,referenceCount:r.referenceCount??0,skippedCount:r.skippedCount??0,inheritedCount:r.inheritedCount??0,inheritedOnly:r.inheritedOnly===true});
   }
-  const sum=k=>items.reduce((n,r)=>n+r[k],0);return ok({items,inserted:sum('inserted'),referenceCount:sum('referenceCount'),skippedCount:sum('skippedCount')});
+  const sum=k=>items.reduce((n,r)=>n+r[k],0);return ok({items,inserted:sum('inserted'),referenceCount:sum('referenceCount'),skippedCount:sum('skippedCount'),inheritedCount:sum('inheritedCount')});
  }
  if(rows.some(r=>r?.actionable!==true))return fail('session_unavailable');
  const sessions=[];for(const row of rows){if(signal?.aborted)return fail('stale_session');const s=await directory.resolve(row);if(!s||!Number.isSafeInteger(s.seq)||s.seq<0)return fail('session_unavailable');sessions.push(s);}

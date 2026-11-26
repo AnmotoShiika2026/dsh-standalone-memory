@@ -50,13 +50,43 @@ function collect(s,stop){
 // Owner-console selection is separate from the original-session command above. Only
 // mixed/native append blocks have provable local provenance; never flatten a prompt.
 const privateText=text=>text.trim()==='关闭本工作区对话归档'||policy.ongoingArchiveRefusal(text)||policy.historyDirective(text,'archive')!=='allow';
+// A broad archive filter is deliberately conservative about what to STORE. It
+// is not evidence that the owner withdrew every earlier row. Explicit refusals
+// and unresolved conversation withdrawals still veto the entire transaction.
+function boundary(text){
+ if(!privateText(text))return false;
+ if(/^(?:请)?(?:只|仅)?(?:不要|别|请勿|禁止)(?:再)?(?:保存|记录|归档|收录|记住|留存)(?:这|本)(?:一)?(?:条(?:消息)?|句(?:话)?|轮(?:对话)?)[。！!]?$/u.test(text.trim()))return false;
+ if(text.trim()==='关闭本工作区对话归档'||policy.ongoingArchiveRefusal(text)||policy.previousWithdrawal(text))return true;
+ // Only disregard individual keyword matches that name a non-conversation target.
+ // If any other private clause remains, fail closed. The whole message and its
+ // reply are still omitted even when all matches were technical mentions.
+ const technical=/^(?:请问)?(?:这(?:个|项)|那个)?(?:文件|目录|路径|代码|缓存|分支|仓库)?(?:的)?(?:删除|撤回)(?:文件|目录|缓存|分支|仓库)?(?:的)?(?:功能|按钮|接口|操作|逻辑|命令)(?:应该|应当|要)?(?:如何|怎么)(?:实现|编写|使用|设计|测试|调用)[？?。！!]?$/u;
+ return !technical.test(text.trim());
+}
+// Selection-only snapshot projection. Never expose this as an ordinary session:
+// no tools, media, hidden reasoning, stream chunks or source transport payloads.
+export function projectSelectedEvent(e){
+ const p={seq:e.seq,type:e.type,time:e.time,surfaceOp:e.surfaceOp};if(e.sourceEventSeqs!==undefined)p.sourceEventSeqs=[];
+ const d=e.data;if(['turn/start','turn/end','step/end'].includes(e.type)){p.data={turn:d?.turn,step:d?.step,reason:{kind:d?.reason?.kind}};return p;}
+ if(e.type!=='user/message'&&e.type!=='assistant/message')return p;
+ const isUser=e.type==='user/message',m=isUser?d:d?.message;
+ if(isUser&&m?.source?.kind!=='user'){p.data={source:{kind:timeSnapshot(e)?'runtime-context':m?.source?.kind}};return p;}
+ const content=Array.isArray(m?.content)?m.content.map(b=>b?.type==='text'?(textBlock(b)?{type:'text',text:b.text}:{type:'text',text:typeof b.text==='string'?b.text:null,nonstandard:true}):{type:['thinking','reasoning'].includes(b?.type)?'thinking':'non-text'}):null;
+ const probe={id:m?.id,role:m?.role,source:m?.source,content:[{type:'text',text:'x'}]};
+ const msg={id:typeof m?.id==='string'&&m.id?'id':null,role:m?.role,source:{kind:isUser?(user(probe)===null?'invalid-owner':'user'):m?.source?.kind},content};
+ if(isUser){if(msg.source.kind==='invalid-owner'){msg.source={kind:'user',unverified:true};}if(user(m)===null)msg.nonstandard=true;p.data=msg;}
+ else {const last=Array.isArray(d?.stream)?d.stream.at(-1):null;p.data={turn:d?.turn,step:d?.step,interrupted:!!d?.interrupted,message:msg,stream:[{type:last?.type,chunk:{type:last?.chunk?.type,reason:last?.chunk?.reason}}]};}
+ return p;
+}
 function collectSelected(s,derived){
  const start=s.inheritedEventCount,stop=s.seq,turns=[],references=[];
- if(!Number.isSafeInteger(stop)||stop<start||stop-start>MAX_EVENTS)return {status:'limit'};
- let skippedCount=start,units=0,t=null;
+ if(!Number.isSafeInteger(stop)||stop<start||stop-start>262144)return {status:'limit'};
+ let skippedCount=0,units=0,t=null,ownChat=false;
  for(let i=start;i<stop;i++){
   const e=own(s,i);if(!e)return {status:'unverified_source'};
-  // A rewritten surface can mask a prior revocation. Do not import a prefix.
+  if(!['turn/start','turn/end','user/message','assistant/message'].includes(e.type))continue;
+  // Non-chat tool results can legitimately link their request position. Only
+  // authored message surfaces can carry a withdrawal we might otherwise miss.
   if(e.sourceEventSeqs!==undefined||e.surfaceOp&&e.surfaceOp!=='append')return {status:'unverified_source'};
   if(e.type==='turn/start'){t={turn:e.data.turn,users:[],answers:[],mixed:false};continue;}
   const isUser=e.type==='user/message',isAnswer=e.type==='assistant/message';
@@ -64,12 +94,17 @@ function collectSelected(s,derived){
    const m=isUser?e.data:e.data?.message;
    if(isUser&&(timeSnapshot(e)||['runtime-context','skill-catalog'].includes(m?.source?.kind)))continue;
    if(isUser&&m?.source?.kind!=='user'){if(t)t.mixed=true;skippedCount++;continue;}
+   ownChat=true;
    if(!native(e)||!Array.isArray(m?.content)||m.role!==(isUser?'user':'assistant')){if(isUser)return {status:'unverified_source'};skippedCount++;continue;}
    if(!isUser&&(derived||m.source?.kind!=='model'||e.data.interrupted||!t||t.turn!==e.data.turn)){skippedCount++;continue;}
    const blocks=m.content.filter(b=>b?.type==='text');
    if(blocks.some(b=>typeof b.text!=='string'))return {status:'unverified_source'};
-   const strs=blocks.map(b=>b.text);units+=strs.reduce((n,x)=>n+x.length,0);if(units>MAX_UNITS||strs.reduce((n,x)=>n+x.length,0)>MAX_MESSAGE)return {status:'limit'};
-   const text=strs.join('');if(isUser&&[...strs,text,strs.join('\n')].some(x=>x.trim()&&privateText(x)))return {status:'privacy_boundary'};
+   const strs=blocks.map(b=>b.text),length=strs.reduce((n,x)=>n+x.length,0);units+=length;if(units>32*1024*1024)return {status:'limit'};
+   // Never truncate a possible withdrawal. If a single owner message cannot be
+   // inspected within policy limits, refuse the transaction rather than a prefix.
+   if(length>MAX_MESSAGE){if(isUser)return {status:'limit'};skippedCount++;continue;}
+   const text=strs.join(''),parts=strs.length===1?strs:[...strs,text,strs.join('\n')];if(isUser&&parts.some(x=>x.trim()&&boundary(x)))return {status:'privacy_boundary'};
+   if(isUser&&parts.some(x=>x.trim()&&privateText(x))){if(t)t.withheld=true;skippedCount++;continue;}
    if(isUser&&user({id:m.id,role:m.role,source:m.source,content:[{type:'text',text}]})===null)return {status:'unverified_source'};
    if(!text.trim()||controls.has(text)||blocks.some(b=>!textBlock(b))||(!isUser&&privateText(text))){if(isUser&&t)t.mixed=true;skippedCount++;continue;}
    const item={seq:i,ts:e.time,text,role:m.role,kind:derived?'derived-own-user-text':isUser?'visible-user-text':'visible-assistant-text'};
@@ -77,7 +112,7 @@ function collectSelected(s,derived){
    if(isUser)t.users.push({...item,strict:user(m)!==null});else t.answers.push(item);continue;
   }
   if(e.type!=='turn/end')continue;
-  if(!t||t.turn!==e.data.turn||e.data.reason?.kind!=='completed'||!t.users.length){skippedCount+=(t?.users.length??0)+(t?.answers.length??0);t=null;continue;}
+  if(!t||t.withheld||t.turn!==e.data.turn||e.data.reason?.kind!=='completed'||!t.users.length){skippedCount+=(t?.users.length??0)+(t?.answers.length??0);t=null;continue;}
   const u=t.users[0],strict=!derived&&!t.mixed&&t.users.length===1&&u.strict;
   const a=t.answers.at(-1);let strictAnswer=false;
   if(strict){const row={user:u};if(a&&a.seq===i-2&&a.seq>u.seq&&final(own(s,i-2),own(s,i-1),e)===a.text){row.assistant=a;strictAnswer=true;}turns.push(row);}
@@ -85,16 +120,16 @@ function collectSelected(s,derived){
   // Never infer an assistant's owner from an agent/tool/multi-owner input.
   for(const v of t.answers){if(v===a&&strictAnswer)continue;if(t.users.length===1&&!t.mixed&&v.seq>u.seq)references.push({...v,userSeq:u.seq,userTs:u.ts});else skippedCount++;}
   t=null;
- }return {turns,references,skippedCount:skippedCount+(t?.users.length??0)+(t?.answers.length??0)};
+ }return {turns,references,inheritedOnly:start>0&&!ownChat,skippedCount:skippedCount+(t?.users.length??0)+(t?.answers.length??0)};
 }
 export function importSelected(s,db,getSince){
- const counts={inserted:0,referenceCount:0,skippedCount:0};
+ const counts={inserted:0,referenceCount:0,skippedCount:0,inheritedCount:Number.isSafeInteger(s?.inheritedEventCount)?s.inheritedEventCount:0};
  if(!s?.id||s.id!==s.header?.id||!path.isAbsolute(s.header.cwd??'')||!Number.isSafeInteger(s.inheritedEventCount)||s.inheritedEventCount<0)return {...counts,status:'unverified_source'};
  const st=db.archiveStatus(),since=getSince();if(!st.enabled||!Number.isSafeInteger(since)||since<0)return {...counts,status:'disabled'};
  const scan=collectSelected(s,!clean(s));if(scan.status)return {...counts,status:scan.status};
  const now=getSince();if(!Number.isSafeInteger(now)||now<0)return {...counts,status:'disabled'};
  const result=db.archiveImportSelected({epoch:st.epoch,sid:s.id,...scan,since:Math.max(since,now)});
- return {status:'ok',...result,skippedCount:scan.skippedCount+result.skippedCount,destination:'archive_only'};
+ return {status:'ok',...result,inheritedCount:counts.inheritedCount,inheritedOnly:scan.inheritedOnly,skippedCount:scan.skippedCount+result.skippedCount,destination:'archive_only'};
 }
 export function registerImport(ctx,withStore,{enabled=false,getImportSince=()=>0}={}){
  if(enabled!==true)return;
