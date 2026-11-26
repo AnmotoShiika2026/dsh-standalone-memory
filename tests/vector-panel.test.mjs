@@ -8,7 +8,9 @@ test('home title carries the package version and the model page immediately foll
   const react={createElement:(type,props,...children)=>({type,children})};
   vm.runInNewContext(source.replace('  function Console({invoke,request}){','  expose(Home,tabTitles);\n  function Console({invoke,request}){'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:(a,b)=>{home=a;titles=b;}});
   const title=home().children[0].children.find(node=>node.type==='h3');
-  assert.equal(title.children.join(''),'让记忆回到原话 v'+pkg.version);
+  assert.equal(title.children.join(''),'让记忆回到原话');
+  assert.equal(home().children[0].children.at(-1).type,'small');
+  assert.equal(home().children[0].children.at(-1).children.join(''),'v'+pkg.version);
   const tabs=Object.values(titles);assert.equal(tabs[tabs.indexOf('常规设置')+1],'语义模型选择');
 });
 test('general and model tabs mount separate controls and opening either page only reads settings',async()=>{

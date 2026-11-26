@@ -19,24 +19,29 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  async function groups(){const m=new Map();for(const row of await rows()){const workspaceId=hash([owner,row.cwd]);if(!m.has(workspaceId))m.set(workspaceId,{workspaceId,cwd:row.cwd,sessions:[]});m.get(workspaceId).sessions.push(row);}return m;}
  // This catalogue is metadata for the two owner management pages only. Never feed
  // its rows into catalog(), select(), model tools, or a restoration/open API.
- async function managementGroups(){
+ async function managementGroups({verify=false,sessionIds=[]}={}){
+  const selected=verify?new Set(sessionIds):null;
   if(!same())throw Error('profile changed');
   const p=persist(),snaps=p?.identity?await p.list({signal:AbortSignal.timeout(10000)}):[];
   if(!same()||p?.identity!==persist()?.identity)throw Error('stale index');
   const permits=new Map(receipts.all().map(r=>[r.id,r])),m=new Map(),byId=new Map(),liveIds=new Set();
   function bucket(cwd){if(typeof cwd!=='string'||!cwd.isWellFormed()||!path.isAbsolute(cwd))return null;const workspaceId=hash([owner,cwd]);if(!m.has(workspaceId))m.set(workspaceId,{workspaceId,cwd,sessions:[]});return m.get(workspaceId);}
   function add({header:h,loaded,snap,s}){
-   if(!h)return;const id=h.id;let cwd=h.cwd,reason=null,owned=null;
+   if(!h||selected&&!selected.has(h.id))return;const id=h.id;let cwd=h.cwd,reason=null,owned=null;
    if(typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512){bucket(cwd);return;}
    const refs=byId.get(id)??[];
    const live=service.get(id);
    if(refs.length>1||loaded&&refs.length===1&&(refs[0].header.cwd!==cwd||refs[0].header.createdAt!==h.createdAt)||!loaded&&live)reason='ambiguous_session';
    else if(h.origin||h.parentSession||h.isSeeded||loaded&&s.inheritedEventCount!==0||h.delegationDepth>0)reason='derived_session';
    else if(!loaded&&(snap.formatStatus!=='current'||!snap.revision)||loaded&&refs[0]?.formatStatus&&refs[0].formatStatus!=='current')reason='unsupported_session';
+   else if(loaded&&verify){
+    // In background verification a globally restored object is not profile evidence.
+    try{const r=permits.get(id);if(!match(h,r))reason='profile_unverified';else if(service.get(id)!==s)reason='ambiguous_session';else owned={id,cwd:r.cwd,loaded:true};}catch{reason='workspace_unavailable';}
+   }
    else if(loaded){owned=liveRow(s);if(!owned)reason='workspace_unavailable';}
    else {const r=permits.get(id);try{if(match(h,r))owned={id,cwd:r.cwd,loaded:false,revision:snap.revision};else reason='profile_unverified';}catch{reason='workspace_unavailable';}}
    if(owned)cwd=owned.cwd;const g=bucket(cwd);if(!g)return;
-   const r=permits.get(id);const row={...owned,id,cwd,title:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
+   const r=permits.get(id);const row={...owned,id,cwd,title:verify?null:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
    if(!g.seen)g.seen=new Set();if(!g.seen.has(id)){g.seen.add(id);g.sessions.push(row);}
   }
   for(const snap of snaps){const id=snap?.header?.id;if(!byId.has(id))byId.set(id,[]);byId.get(id).push(snap);}
@@ -46,7 +51,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   // and native membership hints. A registry-only session id is not a grant.
   const registry=ctx.get('workspaceRegistry'),entities=await registry?.list()??[];
   if(!same()||p?.identity!==persist()?.identity)throw Error('stale index');
-  for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
+  for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(selected&&!selected.has(id)||typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
   for(const g of m.values()){delete g.seen;g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return m;
  }
  // Resolve presentation metadata only for an already authorized, paginated query row.

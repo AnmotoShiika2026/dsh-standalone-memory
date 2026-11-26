@@ -2,13 +2,13 @@ import path from 'node:path';
 import {nativeUserAppend,nativeUserText} from './native-user.mjs';import {importSelected} from './import-host.mjs';
 const ok=data=>({ok:true,data}),fail=error=>({ok:false,error});
 const pageOf=(rows,page)=>({items:rows.slice((page-1)*20,page*20),page,nextPage:page*20<rows.length?page+1:null});
-export const groupedOps=new Set(['workspaces','workspaceSessions','setSessionIsolation','importSessions']);
+export const groupedOps=new Set(['workspaces','workspaceSessions','verifySessions','setSessionIsolation','importSessions']);
 export async function groupedRequest(op,request,a,{directory,use,config,getSince}){
  if(!directory||request.sessionId!==undefined||!a||Array.isArray(a)||![Object.prototype,null].includes(Object.getPrototypeOf(a)))return fail('invalid_request');
- const write=op==='setSessionIsolation'||op==='importSessions',allowed=op==='workspaces'?['page','purpose']:op==='workspaceSessions'?['workspaceId','page','purpose']:op==='importSessions'?['workspaceId','sessionIds']:['workspaceId','sessionIds','enabled'];
+ const verify=op==='verifySessions',write=op==='setSessionIsolation'||op==='importSessions',allowed=verify?['workspaceId','sessionIds','purpose']:op==='workspaces'?['page','purpose']:op==='workspaceSessions'?['workspaceId','page','purpose']:op==='importSessions'?['workspaceId','sessionIds']:['workspaceId','sessionIds','enabled'];
  if(a.purpose!==undefined&&!['isolation','import'].includes(a.purpose)||Object.keys(a).some(k=>!allowed.includes(k))||request.confirm!==undefined&&typeof request.confirm!=='boolean'||a.page!==undefined&&(!Number.isSafeInteger(a.page)||a.page<1||a.page>1000000)||op!=='workspaces'&&(typeof a.workspaceId!=='string'||!/^[0-9a-f]{64}$/u.test(a.workspaceId)))return fail('invalid_request');
- if(write){if(!Array.isArray(a.sessionIds)||!a.sessionIds.length||a.sessionIds.length>20||new Set(a.sessionIds).size!==a.sessionIds.length||!a.sessionIds.every(id=>typeof id==='string'&&id.trim()&&id.isWellFormed()&&id.length<=512)||op==='setSessionIsolation'&&typeof a.enabled!=='boolean')return fail('invalid_request');if(request.confirm!==true)return fail('confirmation_required');}
- if(op==='importSessions'&&config.conversationArchive===false)return fail('disabled');const managing=write||a.purpose!==undefined;const groups=managing?await directory.managementGroups():await directory.groups(),page=a.page??1;
+ if(write||verify){if(verify&&request.confirm!==undefined)return fail('invalid_request');if(!Array.isArray(a.sessionIds)||!a.sessionIds.length||a.sessionIds.length>20||new Set(a.sessionIds).size!==a.sessionIds.length||!a.sessionIds.every(id=>typeof id==='string'&&id.trim()&&id.isWellFormed()&&id.length<=512)||op==='setSessionIsolation'&&typeof a.enabled!=='boolean')return fail('invalid_request');if(write&&request.confirm!==true)return fail('confirmation_required');}
+ if(op==='importSessions'&&config.conversationArchive===false)return fail('disabled');const managing=verify||write||a.purpose!==undefined;const groups=managing?await directory.managementGroups(verify?{verify:true,sessionIds:a.sessionIds}:undefined):await directory.groups(),page=a.page??1;
  if(op==='workspaces'){
   const result=pageOf([...groups.values()].sort((a,b)=>a.cwd.localeCompare(b.cwd)||a.workspaceId.localeCompare(b.workspaceId)),page);
   const items=await Promise.all(result.items.map(async group=>{
@@ -19,6 +19,12 @@ export async function groupedRequest(op,request,a,{directory,use,config,getSince
   return ok({...result,items});
  }
  const group=groups.get(a.workspaceId);if(!group)return fail('session_unavailable');const globalIsolated=config.sessionIsolation===true;
+ if(verify){
+  const byId=new Map(group.sessions.map(s=>[s.id,s])), ids=a.sessionIds.filter(id=>byId.get(id)?.actionable===true);
+  const flags=ids.length?directory.flags(group.cwd,ids):[],isolated=new Map(ids.map((id,i)=>[id,!!flags[i]]));
+  const items=a.sessionIds.map(id=>isolated.has(id)?{id,actionable:true,reason:null,sessionIsolated:isolated.get(id)}:{id,actionable:false,reason:byId.get(id)?.reason??'session_unavailable'});
+  return ok({workspaceId:a.workspaceId,items,verified:ids.length,unverified:items.length-ids.length});
+ }
  if(op==='workspaceSessions'){const p=pageOf(group.sessions,page),ids=p.items.filter(s=>!managing||s.actionable===true).map(s=>s.id),flags=ids.length?directory.flags(group.cwd,ids):[],values=new Map(ids.map((id,i)=>[id,!!flags[i]]));return ok({...p,workspaceId:a.workspaceId,items:p.items.map(({id,title,loaded,actionable,reason})=>({id,title,loaded,...(managing?{actionable,reason}:{}),...(values.has(id)?{sessionIsolated:values.get(id),globalIsolated,isolated:globalIsolated||values.get(id)}:{})}))});}
  const byId=new Map(group.sessions.map(s=>[s.id,s])),rows=a.sessionIds.map(id=>byId.get(id));if(rows.some(r=>r?.actionable!==true))return fail('session_unavailable');const sessions=[];for(const row of rows){const s=await directory.resolve(row);if(!s||!Number.isSafeInteger(s.seq)||s.seq<0)return fail('session_unavailable');sessions.push(s);}
  if(!(await Promise.all(sessions.map(directory.recheck))).every(Boolean)||!sessions.every(directory.valid))return fail('stale_session');

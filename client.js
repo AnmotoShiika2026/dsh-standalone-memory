@@ -159,14 +159,14 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','把所选旧会话的可见原文复制到本地归档。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话 v0.13.2'),h('p',null,'保存值得留下的说法，需要时回到出处核对。')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.14.0'},'v0.14.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
   .stm-studio{--line:var(--dsw-alias-border-l2,rgba(128,128,128,.35));--muted:var(--dsw-alias-label-secondary,currentColor);--wash:rgba(128,128,128,.075);color:var(--dsw-alias-label-primary,inherit);width:100%;max-width:860px;min-width:0;line-height:1.55;overflow-wrap:anywhere;container-type:inline-size}
   .stm-studio *{box-sizing:border-box}.stm-studio h2,.stm-studio h3,.stm-studio h4,.stm-studio h5{margin:0;font-weight:650}.stm-studio h2{font-size:19px}.stm-studio h3{font-size:21px;line-height:1.4}.stm-studio h4{font-size:15px;margin:20px 0 9px}.stm-studio h5{font-size:14px;margin:4px 0}.stm-studio p{margin:6px 0 12px}.stm-studio small,.stm-kicker,.stm-hero p,.stm-card p{color:var(--muted)}.stm-kicker{font-size:11px;font-weight:650;letter-spacing:.09em}
   .stm-tabs,.stm-cards{display:grid;gap:5px}.stm-tabs{grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));border:1px solid var(--line);border-radius:14px;background:var(--wash);padding:5px;margin:12px 0 16px}.stm-studio button,.stm-studio select,.stm-studio input:not([type=checkbox]),.stm-studio textarea{max-width:100%;min-width:0;border:1px solid var(--line);background:var(--dsw-alias-bg-base,transparent);color:inherit;border-radius:8px;font:inherit;padding:5px 9px}.stm-studio button:not(:disabled){cursor:pointer}.stm-studio button:disabled{opacity:.55}.stm-studio button:hover:not(:disabled){border-color:currentColor}.stm-tabs button{border-color:transparent;background:transparent;font-size:13px}.stm-tabs button[aria-selected=true]{font-weight:700;background:var(--dsw-alias-brand-primary,CanvasText);color:var(--dsw-alias-label-primary-foreground,Canvas);border-color:transparent}.stm-studio :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:2px}
-  .stm-hero,.stm-card,.stm-guide,.stm-box{border:1px solid var(--line);border-radius:14px;padding:14px 16px}.stm-hero{background:linear-gradient(115deg,var(--wash),transparent);padding:20px}.stm-hero p,.stm-card p{margin-bottom:0}.stm-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:9px}.stm-guide{padding-left:36px}.stm-guide li+li{margin-top:6px}.stm-studio fieldset{min-inline-size:0}.stm-box{margin:10px 0}.stm-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.stm-setting input{width:16px;height:16px;accent-color:var(--dsw-alias-brand-primary,auto)}.stm-setting small{display:block;font-size:12px}.stm-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.stm-studio [role=alert]{color:var(--dsw-alias-state-error-primary,currentColor)}
+  .stm-hero,.stm-card,.stm-guide,.stm-box{border:1px solid var(--line);border-radius:14px;padding:14px 16px}.stm-hero{background:linear-gradient(115deg,var(--wash),transparent);padding:20px}.stm-hero p,.stm-card p{margin-bottom:0}.stm-hero .stm-version{display:block;width:fit-content;margin:10px 0 0 auto;font-size:11px;line-height:1.5;letter-spacing:.04em;font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:999px;padding:1px 8px}.stm-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:9px}.stm-guide{padding-left:36px}.stm-guide li+li{margin-top:6px}.stm-studio fieldset{min-inline-size:0}.stm-box{margin:10px 0}.stm-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.stm-setting input{width:16px;height:16px;accent-color:var(--dsw-alias-brand-primary,auto)}.stm-setting small{display:block;font-size:12px}.stm-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.stm-studio [role=alert]{color:var(--dsw-alias-state-error-primary,currentColor)}
   @container(max-width:420px){.stm-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.stm-hero,.stm-card,.stm-box{padding:12px}.stm-tabs button{min-height:36px}}`;
 
   const scopeKey=(w,id)=>JSON.stringify([w,id]);
@@ -193,9 +193,9 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       const counts=new Map(),indices=new Map(),used=new Set();
       const titles=items.map(s=>typeof s.title==='string'&&s.title.trim()&&s.title.trim()!==s.id?s.title.trim():'未命名会话');
       for(const title of titles)counts.set(title,(counts.get(title)||0)+1);
-      result.push({...w,items:items.map((s,i)=>{const title=titles[i],index=(indices.get(title)||0)+1;indices.set(title,index);
+      result.push({workspaceId:w.workspaceId,cwd:w.cwd,displayName:w.displayName,count:w.count,items:items.map((s,i)=>{const title=titles[i],index=(indices.get(title)||0)+1;indices.set(title,index);
         let label=counts.get(title)>1?title+'（'+index+'）':title;while(used.has(label))label+='（另一会话）';used.add(label);
-        return {...s,cwd:w.cwd,displayName:w.displayName,label,key:scopeKey(w.workspaceId,s.id)};})});
+        return {id:s.id,title,actionable:s.actionable===true,reason:lookup(blockedLabels,s.reason)?s.reason:undefined,sessionIsolated:typeof s.sessionIsolated==='boolean'?s.sessionIsolated:undefined,globalIsolated:s.globalIsolated===true,isolated:s.isolated===true,cwd:w.cwd,displayName:w.displayName,label,key:scopeKey(w.workspaceId,s.id)};})});
     }
     return result;
   }
@@ -208,10 +208,11 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     const field=(t,v,set)=>h('label',{style:{minWidth:0}},t,h('input',{'aria-label':t,type:'search',placeholder:t==='筛选工作区'?'名称或路径':undefined,value:v,disabled,onChange:e=>set(e.target.value),style:{display:'block',maxWidth:'100%',width:'13em'}}));
     return h('div',{style:layout},field('筛选工作区',workspace,setWorkspace),field('筛选会话名称',name,setName),(name||workspace)&&h('button',{type:'button',disabled,onClick:clear},'清除筛选'));
   }
+  const selectable=s=>s.actionable||s.reason==='profile_unverified';
   function SessionChooser({catalog,selected,expanded,onExpand,onCheck,disabled,isolation,filtering}){
-    const all=catalog.flatMap(w=>w.items),available=all.filter(s=>s.actionable);
+    const all=catalog.flatMap(w=>w.items),available=all.filter(selectable);
     function box(label,rows,caption,title){
-      rows=rows.filter(s=>s.actionable);const n=rows.reduce((sum,s)=>sum+Number(selected.has(s.key)),0),mixed=n>0&&n<rows.length;
+      rows=rows.filter(selectable);const n=rows.reduce((sum,s)=>sum+Number(selected.has(s.key)),0),mixed=n>0&&n<rows.length;
       return h('label',{title,style:{minWidth:0,overflowWrap:'anywhere'}},h('input',{title,type:'checkbox','aria-label':label,checked:n>0&&n===rows.length,'aria-checked':mixed?'mixed':n>0,
         ref:node=>{if(node)node.indeterminate=mixed},disabled:disabled||!rows.length,onChange:e=>onCheck(rows,e.target.checked)}),' ',caption);
     }
@@ -222,6 +223,8 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         box('工作区 '+w.displayName,w.items,(filtering?'选择此工作区内匹配的会话（':'选择此工作区（')+w.items.length+' 个会话）',w.cwd)),
         (expanded.has(w.workspaceId)||filtering)&&h('ul',{style:{paddingInlineStart:'1rem',listStyle:'none'}},...w.items.map(s=>h('li',{key:s.key},box('会话 '+s.label,[s],s.label),!s.actionable&&h('small',null,' · '+(lookup(blockedLabels,s.reason)||'无法核验操作资格')) ,isolation&&s.actionable&&s.globalIsolated&&h('small',null,' · 已受全局隔离保护')))))));
   }
+  // invoke is a fresh closure for each plugin connection; never share a snapshot across profiles.
+  const catalogSnapshots=new WeakMap();
   function Console({invoke,request}){
     const [tab,setTab]=React.useState('home'),[catalog,setCatalog]=React.useState(null),[ready,setReady]=React.useState(false);
     const [base,setBase]=React.useState(new Set()),[iso,setIso]=React.useState(new Set()),[imports,setImports]=React.useState(new Set());
@@ -232,28 +235,71 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     const [name,setName]=React.useState(''),[workspace,setWorkspace]=React.useState('');
     const filtering=!!(name.trim()||workspace.trim());
     const clear=()=>{setName('');setWorkspace('');setPending(null);setMessage('')};
-    const previous=React.useRef({}), writing=React.useRef(false);
+    if(!catalogSnapshots.has(invoke))catalogSnapshots.set(invoke,{});
+    const previous={current:catalogSnapshots.get(invoke)}, writing=React.useRef(false);
+    const intents=React.useRef({isolation:new Map(),legacy:new Map()});
     const isolation=tab==='isolation',selected=isolation?iso:imports,setSelected=isolation?setIso:setImports;
     async function refresh(t=tab){
       if(lock.current)return;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');setCatalogIssue('');setReady(false);
       try{
         const next=await fetchCatalog(invoke,()=>seq.current===run,purposes[t]);if(seq.current!==run)return;
         const nextBase=new Set(),nextIso=new Set(),nextImport=new Set();
-        const known=new Set((previous.current[t]||[]).flatMap(w=>w.items.map(s=>s.key)));
+        const kept=new Map();
         for(const w of next)for(const s of w.items){
-          if(!s.actionable)continue;
-          if(s.sessionIsolated)nextBase.add(s.key);
-          const dirty=known.has(s.key)&&base.has(s.key)!==iso.has(s.key);
-          if(dirty?iso.has(s.key):s.sessionIsolated)nextIso.add(s.key);
-          if(imports.has(s.key))nextImport.add(s.key);
+          if(!selectable(s))continue;
+          if(s.sessionIsolated===true)nextBase.add(s.key);
+          const intent=intents.current[t]?.get(s.key);
+          if(intent&&intent.cwd===w.cwd)kept.set(s.key,{...intent,cold:intent.cold||!s.actionable});
+          if(kept.get(s.key)?.on??s.sessionIsolated)nextIso.add(s.key);
+          if(kept.get(s.key)?.on)nextImport.add(s.key);
         }
+        if(purposes[t])intents.current[t]=kept;
         if(t==='isolation'){setBase(nextBase);setIso(nextIso)}if(t==='legacy')setImports(nextImport);previous.current[t]=next;setCatalog(next);setReady(true);
       }catch(e){if(seq.current===run)setCatalogIssue(safeMessage(e))}finally{if(seq.current===run){setBusy(false);lock.current=false}}
     }
-    function switchTab(t){if(writing.current||t===tab)return;++seq.current;lock.current=false;setReady(false);setCatalog(null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
-    function check(rows,on){setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
+    function switchTab(t){if(writing.current||t===tab)return;++seq.current;lock.current=false;setReady(false);setCatalog(previous.current[t]||null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
+    function check(rows,on){if(lock.current||!ready)return;for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
     function plan(){
-      const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>s.actionable&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
+      const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>selectable(s)&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
+    }
+    async function verify(){
+      if(lock.current||!ready||filtering)return;
+      const selectedWork=plan(),verified=[],rejected=[],unchanged=[];
+      if(!selectedWork.length)return;
+      const run=++seq.current;lock.current=true;setBusy(true);setPending(null);setMessage('');
+      try{
+        const cold=s=>!s.actionable||intents.current[tab].get(s.key)?.cold;
+        const freshCatalog=selectedWork.some(w=>w.items.some(s=>!cold(s)))?await fetchCatalog(invoke,()=>seq.current===run,purposes[tab]):[];
+        if(seq.current!==run)return;
+        for(const w of selectedWork){
+          const permitted=[],coldRows=w.items.filter(cold);
+          const live=freshCatalog.find(row=>row.workspaceId===w.workspaceId&&row.cwd===w.cwd);
+          for(const s of w.items.filter(s=>!cold(s))){
+            const fresh=live?.items.find(row=>row.id===s.id);
+            if(!fresh?.actionable||isolation&&fresh.sessionIsolated!==base.has(s.key))rejected.push(s.label+'：目录或隔离状态已变化，请刷新');
+            else permitted.push(s);
+          }
+          for(let i=0;i<coldRows.length;i+=20){
+            const chunk=coldRows.slice(i,i+20),sessionIds=chunk.map(s=>s.id);
+            const data=await invoke({op:'verifySessions',args:{workspaceId:w.workspaceId,sessionIds,purpose:purposes[tab]}});
+            if(seq.current!==run)return;
+            if(data.workspaceId!==w.workspaceId||!Array.isArray(data.items)||data.items.length!==chunk.length||new Set(data.items.map(s=>s?.id)).size!==chunk.length||data.items.some(s=>!sessionIds.includes(s?.id)||typeof s.actionable!=='boolean'))throw catalogError();
+            for(const s of chunk){const fresh=data.items.find(row=>row.id===s.id);
+              if(!fresh.actionable){rejected.push(s.label+'：'+(lookup(blockedLabels,fresh.reason)||'无法核验操作资格'));continue;}
+              if(isolation){
+                if(typeof fresh.sessionIsolated!=='boolean'||s.actionable&&fresh.sessionIsolated!==base.has(s.key)){rejected.push(s.label+'：隔离状态变化或不可核验，请刷新');continue;}
+                if(fresh.sessionIsolated===iso.has(s.key)){unchanged.push(s.label);continue;}
+              }
+              permitted.push(s);
+            }
+          }
+          if(permitted.length)verified.push({...w,items:permitted});
+        }
+        const total=verified.reduce((n,w)=>n+w.items.length,0);
+        setMessage('核验通过 '+total+' 个，未通过 '+rejected.length+' 个。'+(unchanged.length?'已是目标状态 '+unchanged.length+' 个。':'')+(rejected.length?'未通过：'+rejected.join('；'):''));
+        if(total)setPending(verified);
+      }catch(e){if(seq.current===run)setMessage('核验未完成，不可提交。'+safeMessage(e));}
+      finally{if(seq.current===run){lock.current=false;setBusy(false);}}
     }
     async function submit(){
       if(filtering||!pending||!ready||lock.current)return;writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');
@@ -264,12 +310,12 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         for(let i=0;i<rows.length;i+=20){if(seq.current!==run)return;const chunk=rows.slice(i,i+20),sessionIds=chunk.map(s=>s.id);
           try{const data=await invoke({op:isolation?'setSessionIsolation':'importSessions',args:{workspaceId:w.workspaceId,sessionIds,...(isolation?{enabled}:{})},confirm:true});
             if(isolation){if(data.updated!==chunk.length||typeof data.globalIsolated!=='boolean')throw new DisplayError(uncertain);
-              for(const s of chunk)if(enabled)nextBase.add(s.key);else nextBase.delete(s.key);success+=chunk.length;
+              for(const s of chunk)if(enabled)nextBase.add(s.key);else nextBase.delete(s.key);for(const s of chunk)intents.current.isolation.delete(s.key);success+=chunk.length;
             }else{
               if(!Array.isArray(data.items)||data.items.length!==chunk.length||new Set(data.items.map(r=>r?.id)).size!==chunk.length||data.items.some(r=>!sessionIds.includes(r?.id)))throw new DisplayError(uncertain);
               if(!count(data.inserted)||data.items.some(r=>r.status==='ok'&&!count(r.inserted))||data.items.reduce((n,r)=>n+(r.status==='ok'?r.inserted:0),0)!==data.inserted)throw new DisplayError(uncertain);
               for(const s of chunk){const r=data.items.find(x=>x.id===s.id);
-                if(r.status==='ok'&&count(r.inserted)){success++;inserted+=r.inserted;remaining.delete(s.key)}else fail(w,lookup(reasons,r.status)||uncertain,1)}
+                if(r.status==='ok'&&count(r.inserted)){success++;inserted+=r.inserted;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,lookup(reasons,r.status)||uncertain,1)}
             }
           }catch(e){fail(w,safeMessage(e),chunk.length)}
         }
@@ -279,23 +325,24 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     }
     const work=plan(),size=work.reduce((n,w)=>n+w.items.length,0);
     const btn=(t,fn,disabled)=>h('button',{type:'button',onClick:fn,disabled:busy||!!disabled},t);
-    const chooser=(isolation||tab==='legacy')&&catalog&&ready&&h(SessionChooser,{catalog:filtered(catalog,name,workspace),selected,expanded:expanded[tab],disabled:busy,isolation,filtering,onCheck:check,onExpand:id=>setExpanded(prev=>{const next=new Set(prev[tab]);if(next.has(id))next.delete(id);else next.add(id);return {...prev,[tab]:next}})});
+    const chooser=(isolation||tab==='legacy')&&catalog&&h(SessionChooser,{catalog:filtered(catalog,name,workspace),selected,expanded:expanded[tab],disabled:busy||!ready,isolation,filtering,onCheck:check,onExpand:id=>setExpanded(prev=>{const next=new Set(prev[tab]);if(next.has(id))next.delete(id);else next.add(id);return {...prev,[tab]:next}})});
     const grouped=tab==='isolation'||tab==='legacy';
     return h('section',{'aria-label':'原话记忆',className:'stm-studio'},
       h('style',null,css),h('h2',null,'原话记忆'),h('div',{role:'tablist','aria-label':'原话记忆导航',className:'stm-tabs'},...Object.entries(tabTitles).map(([key,title],i,entries)=>h('button',{key,type:'button',role:'tab',id:'stm-tab-'+key,'aria-controls':'stm-tabpanel','aria-selected':tab===key,tabIndex:tab===key?0:-1,disabled:writing.current,onClick:()=>switchTab(key),onKeyDown:e=>{const n=entries.length,j={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];if(j===undefined)return;e.preventDefault();e.currentTarget.parentNode.children[j].focus();switchTab(entries[j][0])}},title))),
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
         tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),h('p',null,pageInfo[tab][1])),
-          tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&ready&&h(DataActions,{invoke,catalog}))),
+          tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):h('div',{className:'stm-box'},h('p',null,grouped?'列出宿主登记的全部工作区与会话，包括不能操作的项目；目录不读取聊天正文。':'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&catalog&&(ready?h(DataActions,{invoke,catalog}):h('ul',{'aria-label':'缓存会话目录'},...catalog.map(w=>h('li',{key:w.workspaceId},workspaceName(w),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label))))))))),
         grouped&&h('section',null,h('p',null,isolation?'勾选需要单独保存记忆的会话。保存只修改有变化的会话；全局隔离开启时仍优先生效。':'选择要复制可见原文的旧会话。只写入本地归档，不写精选记忆。'),
           filterFields(name,workspace,v=>{setPending(null);setName(v)},v=>{setPending(null);setWorkspace(v)},clear,busy),
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
           h('div',{style:{maxHeight:'min(40vh,22rem)',overflowY:'auto',margin:'8px 0'}},chooser),
-          btn(isolation?'保存隔离':'确认导入',()=>{if(!filtering){setMessage('');setPending(work)}},!ready||!size||pending||filtering),
+          btn('核验所选',verify,!ready||!size||!!pending||filtering),
         pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：'+(isolation?'保存隔离':'导入旧会话')),
-          h('p',null,pending.length+' 个工作区，'+size+' 个会话'),...pending.map(w=>h('p',{key:w.workspaceId,title:w.cwd},w.displayName+' · '+w.items.length+' 个会话'+(isolation?'（开启 '+w.items.filter(s=>iso.has(s.key)).length+'，取消 '+w.items.filter(s=>!iso.has(s.key)).length+'）':''))),
+          h('p',null,pending.length+' 个工作区，'+pending.reduce((n,w)=>n+w.items.length,0)+' 个会话'),...pending.map(w=>h('p',{key:w.workspaceId,title:w.cwd},w.displayName+' · '+w.items.length+' 个会话'+(isolation?'（开启 '+w.items.filter(s=>iso.has(s.key)).length+'，取消 '+w.items.filter(s=>!iso.has(s.key)).length+'）':''))),
           h('details',null,h('summary',null,'核对所选会话'),h('div',{style:{maxHeight:'12rem',overflowY:'auto'}},...pending.map(w=>h('section',{key:w.workspaceId},h('strong',{title:w.cwd},w.displayName),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label,isolation?(iso.has(s.key)?' · 开启隔离':' · 取消隔离'):''))))))),
           h('p',null,isolation?'开启会将该会话可核验的旧记忆移入私域，不能确认的部分封存。取消只影响以后的读写，不会把原有私域记录放回共享范围。':'仅复制所选旧会话中符合条件的原文，不修改 DSH 自身聊天。'),
           h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit)))),
+        catalog&&!ready&&h('p',{role:'status'},busy?'缓存目录（只读），正在刷新…':'缓存目录（只读），请刷新后再操作。'),
         busy&&h('p',{role:'status'},'正在等待宿主回执…'),catalogIssue&&h('p',{role:'alert'},catalogIssue),message&&h('p',{role:'status',style:outputStyle},message)))
   }
   const chineseDirectModels = new Map([
