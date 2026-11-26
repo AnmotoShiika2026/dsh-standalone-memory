@@ -7,6 +7,9 @@
 !/ollama-provider.mjs
 !/local-model.mjs
 !/tests/
+!/tests/import-reference-console.test.mjs
+!/tests/import-reference.test.mjs
+!/tests/derived-owner-import.test.mjs
 !/tests/direct-model.test.mjs
 !/tests/vector-search.test.mjs
 !/tests/ollama-provider.test.mjs

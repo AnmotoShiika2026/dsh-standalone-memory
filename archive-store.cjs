@@ -17,6 +17,9 @@ class ArchiveStore {
       CREATE TABLE IF NOT EXISTS archive_veto(project TEXT PRIMARY KEY,cut INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS archive_reply_fence(project TEXT NOT NULL,sid TEXT NOT NULL,cut INTEGER NOT NULL,following INTEGER,PRIMARY KEY(project,sid)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS archive(project TEXT NOT NULL,id TEXT NOT NULL UNIQUE,sid TEXT NOT NULL,seq INTEGER NOT NULL,userSeq INTEGER NOT NULL,role TEXT NOT NULL,ts INTEGER NOT NULL,day TEXT NOT NULL,text TEXT NOT NULL,digest TEXT NOT NULL,UNIQUE(project,sid,seq));
+      CREATE TABLE IF NOT EXISTS import_reference_v1(project TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,userSeq INTEGER NOT NULL,role TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(project,sid,seq)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS import_reference_cut_v1(workspace TEXT NOT NULL,sid TEXT NOT NULL,cut INTEGER NOT NULL,PRIMARY KEY(workspace,sid)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS import_reference_isolate_v1 AFTER INSERT ON isolated_session_v1 BEGIN DELETE FROM import_reference_v1 WHERE project=NEW.workspace AND sid=NEW.sid; END;
       CREATE TABLE IF NOT EXISTS archive_model_hold(id TEXT PRIMARY KEY) WITHOUT ROWID;
       CREATE TRIGGER IF NOT EXISTS archive_model_hold_clean AFTER DELETE ON archive BEGIN DELETE FROM archive_model_hold WHERE id=OLD.id; END;
       CREATE INDEX IF NOT EXISTS archive_day ON archive(project,day,ts,id);
@@ -39,10 +42,13 @@ class ArchiveStore {
   // No quote fingerprint, body or reversible content in veto records. Unless
   // independently known, lineage of assistant text can cross turns/sessions.
   guard(cut=0){this.db.prepare('INSERT INTO archive_veto VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cut=min(cut,excluded.cut)').run(this.workspace,cut);
+    this.db.prepare("DELETE FROM import_reference_v1 WHERE (project=? OR project IN (SELECT scope FROM session_domains WHERE workspace=?)) AND role='assistant'").run(this.workspace,this.workspace);
     this.db.prepare("INSERT OR IGNORE INTO archive_model_hold SELECT id FROM archive WHERE (project=? OR project IN (SELECT scope FROM session_domains WHERE workspace=?)) AND role='assistant' AND ts>=?").run(this.workspace,this.workspace,cut);}
   deny(sid,seq,through=false){return this.denyIn(this.p,sid,seq,through);}
   denyIn(project,sid,seq,through){const op=through?'<=':'=';
-    this.fence(sid,seq,project);this.db.prepare(`DELETE FROM archive WHERE project=? AND sid=? AND userSeq${op}?`).run(project,sid,seq);}
+    this.fence(sid,seq,project);
+    this.db.prepare(`DELETE FROM import_reference_v1 WHERE project=? AND sid=? AND (userSeq${op}? OR seq${op}? OR (role='assistant' AND userSeq>?))`).run(project,sid,seq,seq,seq);
+    this.db.prepare(`DELETE FROM archive WHERE project=? AND sid=? AND userSeq${op}?`).run(project,sid,seq);}
   fence(sid,seq,project=this.p){
     this.db.prepare('INSERT INTO archive_reply_fence VALUES(?,?,?,NULL) ON CONFLICT(project,sid) DO UPDATE SET cut=excluded.cut,following=NULL WHERE excluded.cut>cut').run(this.workspace,sid,seq);
     // Historic later replies may quote this turn. Keep their owner snapshots, but never present them to the model.
@@ -62,6 +68,18 @@ class ArchiveStore {
     // conflicting second final is never an opportunity to expand the archive.
     if(!this.db.prepare("SELECT 1 FROM archive WHERE project=? AND sid=? AND userSeq=? AND role='assistant'").get(this.p,sid,u.seq))n+=insert(a,'assistant');return n;
   }
+  retractReferences(sid,cut){this.db.prepare('INSERT INTO import_reference_cut_v1 VALUES(?,?,?) ON CONFLICT(workspace,sid) DO UPDATE SET cut=max(cut,excluded.cut)').run(this.workspace,sid,cut);
+    this.db.prepare('DELETE FROM import_reference_v1 WHERE (project=? OR project IN (SELECT scope FROM session_domains WHERE workspace=?)) AND sid=? AND userSeq<=?').run(this.workspace,this.workspace,sid,cut);}
+  putReference(sid,r){
+    if(this.db.prepare('SELECT 1 FROM import_reference_cut_v1 WHERE workspace=? AND sid=? AND cut>=?').get(this.workspace,sid,r.userSeq))return 0;
+    const st=this.status();if(!st.enabled||!validSid(sid)||!pos(r.seq)||!pos(r.userSeq)||r.seq<r.userSeq||!pos(r.ts)||!pos(r.userTs)||r.userTs<=st.since||r.ts<r.userTs||r.ts>Date.now()||!eligible(r.text)||!r.text||r.text.length>65536)return 0;
+    const answer=r.role==='assistant';if(answer?r.kind!=='visible-assistant-text':r.role!=='user'||!['derived-own-user-text','visible-user-text'].includes(r.kind)||r.seq!==r.userSeq)return 0;
+    if(answer&&(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=?').get(this.workspace,sid)))return 0;
+    return this.db.prepare('INSERT OR IGNORE INTO import_reference_v1(project,sid,seq,userSeq,role,kind,text) VALUES(?,?,?,?,?,?,?)').run(this.p,sid,r.seq,r.userSeq,r.role,r.kind,r.text).changes;
+  }
+  references({sid,page=1}){if(!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid reference page');
+    const rows=this.db.prepare(`SELECT seq,userSeq,role,kind,text FROM import_reference_v1 a WHERE project=? AND sid=? AND ${visible} ORDER BY seq LIMIT 4 OFFSET ?`).all(this.p,sid,(page-1)*3);
+    return {page,nextPage:rows.length>3?page+1:null,items:rows.slice(0,3).map(({seq,userSeq,role,kind,text})=>({classification:'reference',role,text,source:{kind,sessionId:sid,seq,sourceEventSeqs:userSeq===seq?[seq]:[userSeq,seq]}}))};}
   list({from,to,role,page=1,excludeCurrent}){if(!validDate(from)||!validDate(to)||from>to||!pos(page)||page<1||page>10000000||role!==undefined&&!['user','assistant'].includes(role))throw TypeError('Invalid archive range, role or page');
     const rows=this.db.prepare(`SELECT id,sid,seq,day,ts,role FROM archive a WHERE project=? AND day BETWEEN ? AND ? ${role?'AND role=?':''} ${excludeCurrent?'AND NOT (sid=? AND seq=?)':''} AND ${visible} ORDER BY day,ts,id LIMIT 4 OFFSET ?`).all(this.p,from,to,...role?[role]:[],...excludeCurrent?[excludeCurrent.sid,excludeCurrent.seq]:[],(page-1)*3);
     return {items:rows.slice(0,3).map(({sid,seq,...r})=>({...r,source:{sessionId:sid,seq}})),page,nextPage:rows.length>3?page+1:null};}

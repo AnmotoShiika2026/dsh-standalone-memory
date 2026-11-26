@@ -159,7 +159,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','把所选旧会话的可见原文复制到本地归档。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.15.0'},'v0.15.0')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.16.0'},'v0.16.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
@@ -208,11 +208,12 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     const field=(t,v,set)=>h('label',{style:{minWidth:0}},t,h('input',{'aria-label':t,type:'search',placeholder:t==='筛选工作区'?'名称或路径':undefined,value:v,disabled,onChange:e=>set(e.target.value),style:{display:'block',maxWidth:'100%',width:'13em'}}));
     return h('div',{style:layout},field('筛选工作区',workspace,setWorkspace),field('筛选会话名称',name,setName),(name||workspace)&&h('button',{type:'button',disabled,onClick:clear},'清除筛选'));
   }
-  const selectable=s=>s.actionable||s.reason==='profile_unverified';
+  const manualReason=reason=>reason==='profile_unverified'||reason==='derived_session';
+  const selectable=(s,isolation)=>s.actionable||s.reason==='profile_unverified'||(!isolation&&s.reason==='derived_session');
   function SessionChooser({catalog,selected,expanded,onExpand,onCheck,disabled,isolation,filtering}){
-    const all=catalog.flatMap(w=>w.items),available=all.filter(selectable);
+    const all=catalog.flatMap(w=>w.items),available=all.filter(s=>selectable(s,isolation));
     function box(label,rows,caption,title){
-      rows=rows.filter(selectable);const n=rows.reduce((sum,s)=>sum+Number(selected.has(s.key)),0),mixed=n>0&&n<rows.length;
+      rows=rows.filter(s=>selectable(s,isolation));const n=rows.reduce((sum,s)=>sum+Number(selected.has(s.key)),0),mixed=n>0&&n<rows.length;
       return h('label',{title,style:{minWidth:0,overflowWrap:'anywhere'}},h('input',{title,type:'checkbox','aria-label':label,checked:n>0&&n===rows.length,'aria-checked':mixed?'mixed':n>0,
         ref:node=>{if(node)node.indeterminate=mixed},disabled:disabled||!rows.length,onChange:e=>onCheck(rows,e.target.checked)}),' ',caption);
     }
@@ -221,7 +222,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       ...catalog.map(w=>h('section',{key:w.workspaceId,style:{...panelStyle,minWidth:0}},h('div',{style:layout},
         filtering?h('strong',{title:w.cwd},w.displayName):h('button',{title:w.cwd,type:'button','aria-expanded':expanded.has(w.workspaceId),onClick:()=>onExpand(w.workspaceId),style:{maxWidth:'100%',overflowWrap:'anywhere'}},(expanded.has(w.workspaceId)?'收起 ':'展开 ')+w.displayName),
         box('工作区 '+w.displayName,w.items,(filtering?'选择此工作区内匹配的会话（':'选择此工作区（')+w.items.length+' 个会话）',w.cwd)),
-        (expanded.has(w.workspaceId)||filtering)&&h('ul',{style:{paddingInlineStart:'1rem',listStyle:'none'}},...w.items.map(s=>h('li',{key:s.key},box('会话 '+s.label,[s],s.label),!s.actionable&&h('small',null,' · '+(lookup(blockedLabels,s.reason)||'无法核验操作资格')) ,isolation&&s.actionable&&s.globalIsolated&&h('small',null,' · 已受全局隔离保护')))))));
+        (expanded.has(w.workspaceId)||filtering)&&h('ul',{style:{paddingInlineStart:'1rem',listStyle:'none'}},...w.items.map(s=>h('li',{key:s.key},box('会话 '+s.label,[s],s.label),!s.actionable&&h('small',null,' · '+(!isolation&&manualReason(s.reason)?'可选择并核验导入，不授予隔离或其他权限':lookup(blockedLabels,s.reason)||'无法核验操作资格')) ,isolation&&s.actionable&&s.globalIsolated&&h('small',null,' · 已受全局隔离保护')))))));
   }
   // invoke is a fresh closure for each plugin connection; never share a snapshot across profiles.
   const catalogSnapshots=new WeakMap();
@@ -230,17 +231,26 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     const [base,setBase]=React.useState(new Set()),[iso,setIso]=React.useState(new Set()),[imports,setImports]=React.useState(new Set());
     const [expanded,setExpanded]=React.useState({isolation:new Set(),legacy:new Set()}),[pending,setPending]=React.useState(null);
     const [busy,setBusy]=React.useState(false),[message,setMessage]=React.useState('');
-    const [catalogIssue,setCatalogIssue]=React.useState('');
+    const [catalogIssue,setCatalogIssue]=React.useState(''),[refs,setRefs]=React.useState(null);
+    async function readReferences(w,s,page){
+      if(tab!=='legacy'||!ready||filtering||lock.current||imports.size!==1||!imports.has(s.key))return;
+      const run=++seq.current;lock.current=true;setBusy(true);setRefs(null);setMessage('');
+      try{const d=await invoke({op:'importReferences',args:{workspaceId:w.workspaceId,sessionId:s.id,page}});
+        if(seq.current!==run)return;
+        if(!Array.isArray(d.items)||d.items.length>20||(d.nextPage!=null&&d.nextPage!==page+1)||d.items.some(r=>r?.classification!=='reference'||typeof r.text!=='string'||typeof r.role!=='string'||r.source?.sessionId!==s.id||!Number.isSafeInteger(r.source.seq)))throw catalogError();
+        setRefs({key:s.key,label:s.label,page,nextPage:d.nextPage,items:d.items});
+      }catch(e){if(seq.current===run)setMessage(safeMessage(e));}finally{if(seq.current===run){lock.current=false;setBusy(false);}}
+    }
     const lock=React.useRef(false),seq=React.useRef(0);React.useEffect(()=>()=>{++seq.current;lock.current=false},[]);
     const [name,setName]=React.useState(''),[workspace,setWorkspace]=React.useState('');
     const filtering=!!(name.trim()||workspace.trim());
-    const clear=()=>{setName('');setWorkspace('');setPending(null);setMessage('')};
+    const clear=()=>{setName('');setWorkspace('');setPending(null);setRefs(null);setMessage('')};
     if(!catalogSnapshots.has(invoke))catalogSnapshots.set(invoke,{});
     const previous={current:catalogSnapshots.get(invoke)}, writing=React.useRef(false);
     const intents=React.useRef({isolation:new Map(),legacy:new Map()});
     const isolation=tab==='isolation',selected=isolation?iso:imports,setSelected=isolation?setIso:setImports;
     async function refresh(t=tab){
-      if(lock.current)return;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');setCatalogIssue('');setReady(false);
+      if(lock.current)return;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');setCatalogIssue('');setReady(false);setRefs(null);
       try{
         let liveArrived=false;
         if(purposes[t]&&!previous.current[t])void invoke({op:'cachedDirectory'}).then(({groups})=>{
@@ -252,7 +262,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         const nextBase=new Set(),nextIso=new Set(),nextImport=new Set();
         const kept=new Map();
         for(const w of next)for(const s of w.items){
-          if(!selectable(s))continue;
+          if(!selectable(s,t==='isolation'))continue;
           if(s.sessionIsolated===true)nextBase.add(s.key);
           const intent=intents.current[t]?.get(s.key);
           if(intent&&intent.cwd===w.cwd)kept.set(s.key,{...intent,cold:intent.cold||!s.actionable});
@@ -264,9 +274,9 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       }catch(e){if(seq.current===run)setCatalogIssue(safeMessage(e))}finally{if(seq.current===run){setBusy(false);lock.current=false}}
     }
     function switchTab(t){if(writing.current||t===tab)return;++seq.current;lock.current=false;setReady(false);setCatalog(previous.current[t]||null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
-    function check(rows,on){if(lock.current||!ready)return;for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
+    function check(rows,on){if(lock.current||!ready)return;setRefs(null);for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
     function plan(){
-      const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>selectable(s)&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
+      const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>selectable(s,isolation)&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
     }
     async function verify(){
       if(lock.current||!ready||filtering)return;
@@ -291,7 +301,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
             if(seq.current!==run)return;
             if(data.workspaceId!==w.workspaceId||!Array.isArray(data.items)||data.items.length!==chunk.length||new Set(data.items.map(s=>s?.id)).size!==chunk.length||data.items.some(s=>!sessionIds.includes(s?.id)||typeof s.actionable!=='boolean'))throw catalogError();
             for(const s of chunk){const fresh=data.items.find(row=>row.id===s.id);
-              if(!isolation&&!fresh.actionable&&fresh.reason==='profile_unverified'&&typeof fresh.manualImportToken==='string'&&/^[a-f0-9]{64}$/.test(fresh.manualImportToken)){permitted.push({...s,manualImportToken:fresh.manualImportToken});continue;}
+              if(!isolation&&!fresh.actionable&&manualReason(fresh.reason)&&typeof fresh.manualImportToken==='string'&&/^[a-f0-9]{64}$/.test(fresh.manualImportToken)){permitted.push({...s,manualImportToken:fresh.manualImportToken});continue;}
               if(!fresh.actionable){rejected.push(s.label+'：'+(lookup(blockedLabels,fresh.reason)||'无法核验操作资格'));continue;}
               if(isolation){
                 if(typeof fresh.sessionIsolated!=='boolean'||s.actionable&&fresh.sessionIsolated!==base.has(s.key)){rejected.push(s.label+'：隔离状态变化或不可核验，请刷新');continue;}
@@ -311,7 +321,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     }
     async function submit(){
       if(filtering||!pending||!ready||lock.current)return;writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');
-      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();let success=0,failed=0,inserted=0;
+      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();const receipts=[];let success=0,failed=0,inserted=0,references=0,skipped=0;
       function fail(w,why,n){failed+=n;const k=JSON.stringify([w.workspaceId,why]);errors.set(k,{w,why,n:(errors.get(k)?.n||0)+n})}
       try{for(const w of pending){for(const enabled of isolation?[true,false]:[null]){
         const rows=isolation?w.items.filter(s=>iso.has(s.key)===enabled):w.items;
@@ -321,17 +331,20 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
               for(const s of chunk)if(enabled)nextBase.add(s.key);else nextBase.delete(s.key);for(const s of chunk)intents.current.isolation.delete(s.key);success+=chunk.length;
             }else{
               if(!Array.isArray(data.items)||data.items.length!==chunk.length||new Set(data.items.map(r=>r?.id)).size!==chunk.length||data.items.some(r=>!sessionIds.includes(r?.id)))throw new DisplayError(uncertain);
-              if(!count(data.inserted)||data.items.some(r=>r.status==='ok'&&!count(r.inserted))||data.items.reduce((n,r)=>n+(r.status==='ok'?r.inserted:0),0)!==data.inserted)throw new DisplayError(uncertain);
-              for(const s of chunk){const r=data.items.find(x=>x.id===s.id);
-                if(r.status==='ok'&&count(r.inserted)){success++;inserted+=r.inserted;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,lookup(reasons,r.status)||uncertain,1)}
+              for(const k of ['inserted','referenceCount','skippedCount'])if(!count(data[k])||data.items.some(r=>!count(r[k]))||data.items.reduce((n,r)=>n+r[k],0)!==data[k])throw new DisplayError(uncertain);
+              inserted+=data.inserted;references+=data.referenceCount;skipped+=data.skippedCount;
+              for(const s of chunk){const r=data.items.find(x=>x.id===s.id),why=r.status==='ok'?(r.inserted+r.referenceCount?'已导入':'无新增或已存在'):lookup(reasons,r.status)||lookup(blockedLabels,r.status)||uncertain;
+                receipts.push(w.displayName+' · '+s.label+'：'+why+'（原话 '+r.inserted+'，参考 '+r.referenceCount+'，跳过 '+r.skippedCount+'）');
+                if(r.status==='ok'){success++;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,why,1);}
             }
-          }catch(e){fail(w,safeMessage(e),chunk.length)}
+          }catch(e){const why=safeMessage(e);fail(w,why,chunk.length);if(!isolation)for(const s of chunk)receipts.push(w.displayName+' · '+s.label+'：'+why+'（数量未核实）');}
         }
       }}if(seq.current!==run)return;
-        setBase(nextBase);setImports(remaining);setMessage(h('span',null,'成功 '+success+' 个会话'+(isolation?'。':'，本次新增 '+inserted+' 条归档原文。'),failed?'\n'+failed+' 个会话未能确认；已保留待处理项。请先核对状态。':'',...[...errors].map(([key,{w,why,n}])=>h('span',{key,title:w.cwd},'\n'+n+' 个 · '+w.displayName+'：'+why))));
+        setBase(nextBase);setImports(remaining);setMessage(h('span',null,'成功 '+success+' 个会话'+(isolation?'。':'，本次新增 '+inserted+' 条归档原文，参考 '+references+' 条，跳过 '+skipped+' 条。'),...receipts.map((r,i)=>h('span',{key:'receipt'+i},'\n'+r)),failed?'\n'+failed+' 个会话未能确认；已保留待处理项。请先核对状态。':'',...[...errors].map(([key,{w,why,n}])=>h('span',{key,title:w.cwd},'\n'+n+' 个 · '+w.displayName+'：'+why))));
       }finally{if(seq.current===run){writing.current=false;lock.current=false;setBusy(false)}}
     }
     const work=plan(),size=work.reduce((n,w)=>n+w.items.length,0);
+    const refTarget=tab==='legacy'&&ready&&!filtering&&imports.size===1&&size===1?work[0].items[0]:null;
     const btn=(t,fn,disabled)=>h('button',{type:'button',onClick:fn,disabled:busy||!!disabled},t);
     const chooser=(isolation||tab==='legacy')&&catalog&&h(SessionChooser,{catalog:filtered(catalog,name,workspace),selected,expanded:expanded[tab],disabled:busy||!ready,isolation,filtering,onCheck:check,onExpand:id=>setExpanded(prev=>{const next=new Set(prev[tab]);if(next.has(id))next.delete(id);else next.add(id);return {...prev,[tab]:next}})});
     const grouped=tab==='isolation'||tab==='legacy';
@@ -345,11 +358,13 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
           h('div',{style:{maxHeight:'min(40vh,22rem)',overflowY:'auto',margin:'8px 0'}},chooser),
           btn('核验所选',verify,!ready||!size||!!pending||filtering),
+          refTarget&&btn('查看已导入参考资料',()=>readReferences(work[0],refTarget,1)),
+          refTarget&&refs?.key===refTarget.key&&h('section',{'aria-label':'已导入参考资料',className:'stm-box'},h('h4',null,refs.label+' · 参考资料 · 第 '+refs.page+' 页'),h('p',null,'参考资料不是本人原话，不作记忆依据。'),refs.items.length?h('ol',null,...refs.items.map((r,i)=>h('li',{key:i},h('small',null,r.role+' · 来源序号 '+r.source.seq),h('pre',{style:outputStyle},r.text)))):h('p',null,'没有已导入的参考资料。'),refs.page>1&&btn('上一页参考资料',()=>readReferences(work[0],refTarget,refs.page-1)),refs.nextPage&&btn('下一页参考资料',()=>readReferences(work[0],refTarget,refs.nextPage)),btn('关闭参考资料',()=>setRefs(null))),
         pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：'+(isolation?'保存隔离':'导入旧会话')),
           h('p',null,pending.length+' 个工作区，'+pending.reduce((n,w)=>n+w.items.length,0)+' 个会话'),...pending.map(w=>h('p',{key:w.workspaceId,title:w.cwd},w.displayName+' · '+w.items.length+' 个会话'+(isolation?'（开启 '+w.items.filter(s=>iso.has(s.key)).length+'，取消 '+w.items.filter(s=>!iso.has(s.key)).length+'）':''))),
           h('details',null,h('summary',null,'核对所选会话'),h('div',{style:{maxHeight:'12rem',overflowY:'auto'}},...pending.map(w=>h('section',{key:w.workspaceId},h('strong',{title:w.cwd},w.displayName),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label,isolation?(iso.has(s.key)?' · 开启隔离':' · 取消隔离'):''))))))),
-          pending.some(w=>w.items.some(s=>s.manualImportToken))&&h('p',null,'以下旧会话没有当前配置的归属记录。开始导入即表示你确认把它们复制到当前工作区的本地归档：'+pending.flatMap(w=>w.items.filter(s=>s.manualImportToken).map(s=>w.displayName+' · '+s.label)).join('；')),
-          h('p',null,isolation?'开启会将该会话可核验的旧记忆移入私域，不能确认的部分封存。取消只影响以后的读写，不会把原有私域记录放回共享范围。':'仅复制所选旧会话中符合条件的原文，不修改 DSH 自身聊天。'),
+          pending.some(w=>w.items.some(s=>s.manualImportToken))&&h('p',null,'以下旧会话需要你逐项核对。开始导入仅允许这次复制，不赋予其他工具或隔离权限：'+pending.flatMap(w=>w.items.filter(s=>s.manualImportToken).map(s=>w.displayName+' · '+s.label)).join('；')),
+          h('p',null,isolation?'开启会将该会话可核验的旧记忆移入私域，不能确认的部分封存。取消只影响以后的读写，不会把原有私域记录放回共享范围。':'可核验的本人原话和可见回复进入原文归档；不能证明是本人原话的可导入文本仅存为参考资料，不作为本人原话或记忆依据。其余内容跳过，不修改 DSH 自身聊天。'),
           h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit)))),
         catalog&&!ready&&h('p',{role:'status'},busy?'缓存目录（只读），正在刷新…':'缓存目录（只读），请刷新后再操作。'),
         busy&&h('p',{role:'status'},'正在等待宿主回执…'),catalogIssue&&h('p',{role:'alert'},catalogIssue),message&&h('p',{role:'status',style:outputStyle},message)))

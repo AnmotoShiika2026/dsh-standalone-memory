@@ -306,6 +306,9 @@ class Store {
   withdrawPreceding(sid,seq,raw,previous){
     if(!this.#validPosition(sid,seq)||!require('./auto-policy.cjs').previousWithdrawal(raw))return false;
     return this.#tx(()=>{this.#denyEvent(sid,seq);
+      // A previous mixed-format message has no native quote proof. Seal existing
+      // references without resolving it as an authenticated user quotation.
+      this.#archive.retractReferences(sid,seq);
       if(this.resolvedWithdrawal(sid,seq,raw))return true;
       if(!previous||!this.#validPosition(sid,previous.seq)||previous.seq>=seq||![this.#workspace,sessionProject(this.#workspace,sid)].some(p=>this.#matchesPrevious(sid,previous.seq,previous.raw,p)))return false;
         const pos=previous.seq;
@@ -587,7 +590,7 @@ class Store {
   maintainCapture(limit=8){return this.#tx(()=>require('./capture-maintenance.cjs').run(this.#db,this.#project,limit));}
   purgeArchiveSession(sid){return this.#tx(()=>{
     if(!this.#validPosition(sid,0)||(this.#sid!==null&&sid!==this.#sid))throw Error('Invalid session');
-    const privateScope=sessionProject(this.#workspace,sid);const r=this.#db.prepare('SELECT max(seq) seq FROM archive WHERE project IN (?,?) AND sid=?').get(this.#workspace,privateScope,sid);
+    const privateScope=sessionProject(this.#workspace,sid);const r=this.#db.prepare('SELECT max(seq) seq FROM (SELECT project,sid,seq FROM archive UNION ALL SELECT project,sid,seq FROM import_reference_v1) WHERE project IN (?,?) AND sid=?').get(this.#workspace,privateScope,sid);
     if(r.seq===null)return false;
     for(const p of [this.#workspace,privateScope]){
       this.#db.prepare('INSERT INTO history_floor VALUES(?,?,?) ON CONFLICT(project,sid) DO UPDATE SET seq=max(seq,excluded.seq)').run(p,sid,r.seq);
@@ -603,6 +606,12 @@ class Store {
     if(!Number.isSafeInteger(since)||since<0)throw Error('Invalid import policy');
     return turns.reduce((n,t)=>t.user?.ts>since?n+this.archiveTurn({epoch,sid,user:t.user,assistant:t.assistant}):n,0);
   });}
+  archiveImportSelected({epoch,sid,turns,references,since}){return this.#tx(()=>{
+    const inserted=this.archiveImportTurns({epoch,sid,turns,since});let referenceCount=0;
+    for(const r of references){if(r.userTs>since&&!this.#behindFloor(sid,r.userSeq)&&!this.#behindFloor(sid,r.seq))referenceCount+=this.#archive.putReference(sid,r);}
+    return {inserted,referenceCount,skippedCount:references.length-referenceCount+turns.reduce((n,t)=>n+1+Number(!!t.assistant),0)-inserted};
+  });}
+  archiveReferences(q){if(this.#sid!==null&&q?.sid!==this.#sid)throw Error('Scope');return this.#archive.references(q);}
   archiveList(q){return this.#archive.list(q);}
   
   archiveSource(id){return this.#archive.source(id);}
@@ -623,10 +632,10 @@ class Store {
     // Keep only non-content fences. Removing a grant alone would permit a
     // delayed handler to mint it again from the still-existing native log.
     this.#db.prepare(`INSERT INTO history_floor(project,sid,seq) SELECT project,sid,max(seq) FROM (
-      SELECT project,sid,seq FROM history_permit_v2 WHERE project=? UNION ALL SELECT project,sid,seq FROM archive WHERE project=?
-      ) GROUP BY project,sid ON CONFLICT(project,sid) DO UPDATE SET seq=max(history_floor.seq,excluded.seq)`).run(this.#project,this.#project);
+      SELECT project,sid,seq FROM history_permit_v2 WHERE project=? UNION ALL SELECT project,sid,seq FROM archive WHERE project=? UNION ALL SELECT project,sid,seq FROM import_reference_v1 WHERE project=?
+      ) GROUP BY project,sid ON CONFLICT(project,sid) DO UPDATE SET seq=max(history_floor.seq,excluded.seq)`).run(this.#project,this.#project,this.#project);
     for(const r of this.#db.prepare('SELECT id FROM mem WHERE project=?').all(this.#project))this.forget(r.id);
-    for(const table of ['archive','archive_setting','history_resolved','history_permit_v2','organize_event_v1','organize_dirty_v1'])this.#db.prepare(`DELETE FROM ${table} WHERE project=?`).run(this.#project);
+    for(const table of ['archive','import_reference_v1','archive_setting','history_resolved','history_permit_v2','organize_event_v1','organize_dirty_v1'])this.#db.prepare(`DELETE FROM ${table} WHERE project=?`).run(this.#project);
     this.#archive.guard();this.#archive.set(false);return true;
   });}
   forget(id) {

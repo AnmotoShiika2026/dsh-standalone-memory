@@ -103,8 +103,12 @@ export function apply(ctx,config={}){
   const manualImport=s=>{if(config.conversationArchive===false||!consoleScope.directory.validManual(s))return {status:'disabled'};
     const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);
     try{return importSelected(s,db,getImportSince);}finally{db.close();}};
+  const referencePage=(cwd,id,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
+    // The owner dispatcher resolves both keys from the fresh host directory; do not reopen the source.
+    const c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],nextPage:null};const db=openStore(c);
+    try{return db.archiveReferences({sid:id,page});}finally{db.close();}};
   // No tool registration or headless fallback: management is reachable only via the optional owner UI transport.
-  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,manualImport,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
+  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,manualImport,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
   if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>ctx.get('profileContext')?.name,rank,config.sessionIsolation===true);

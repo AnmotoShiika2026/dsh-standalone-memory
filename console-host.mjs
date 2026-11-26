@@ -17,8 +17,14 @@ export function createLoadedDirectory(ctx){return nativeDirectory(ctx,profileRec
 const noStatus={enabled:true,since:0,epoch:'default-daily',assistantGuarded:false};
 const status=(db,config)=>({...db?.archiveStatus()??noStatus,profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,isolated:config.sessionIsolation===true||db?.isolated===true});
 const date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
-export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
+export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,referencePage,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
  try{if(!plain(request)||Object.keys(request).some(k=>!['op','sessionId','args','confirm'].includes(k)))return fail('invalid_request');const {op,sessionId,confirm,args:a={}}=request;
+ if(op==='importReferences'){
+   if(Object.keys(request).length!==2||!plain(a)||Object.keys(a).length!==3||!str(a.sessionId,512)||typeof a.workspaceId!=='string'||!/^[a-f0-9]{64}$/.test(a.workspaceId)||!Number.isSafeInteger(a.page)||a.page<1||a.page>1000000)return fail('invalid_request');
+   const group=(await directory.managementGroups()).get(a.workspaceId);
+   if(signal?.aborted||!group||group.sessions.filter(s=>s.id===a.sessionId).length!==1)return fail('session_unavailable');
+   return ok(referencePage(group.cwd,a.sessionId,a.page));
+ }
  if(op==='cachedDirectory')return Object.keys(request).length===1?ok({groups:cache.read()}):fail('invalid_request');
  if(op==='workspaces'&&directory&&a?.purpose&&(!a.page||a.page===1)){
    const wrapped={...directory,managementGroups:async(...args)=>{const groups=await directory.managementGroups(...args);cache.record(groups);return groups;}};

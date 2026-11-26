@@ -4,7 +4,7 @@ export const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'
 const title=t=>typeof t==='string'&&t.trim()&&t.isWellFormed()&&t.length<=4096?t:null;
 const absHome=()=>{const h=process.env.DSH_HOME||path.join(os.homedir(),'.dsh');if(!path.isAbsolute(h))throw Error('Absolute home required');return path.join(h,'data','dsh-standalone-memory');};
 const rc=s=>fs.realpathSync.native(s);
-export const rootSession=s=>!!s&&s.id===s.header?.id&&typeof s.id==='string'&&s.id.trim()&&s.id.length<=512&&!s.header.origin&&!s.header.parentSession&&!s.header.isSeeded&&s.inheritedEventCount===0&&path.isAbsolute(s.header.cwd??'');
+export const rootSession=s=>!!s&&s.id===s.header?.id&&typeof s.id==='string'&&s.id.trim()&&s.id.length<=512&&!s.header.origin&&!s.header.parentSession&&!s.header.isSeeded&&!(s.header.delegationDepth>0)&&s.inheritedEventCount===0&&path.isAbsolute(s.header.cwd??'');
 // Observe a freshly born log, not session/created alone (also emitted on restoration).
 export function profileReceipts(ctx){const owner=ctx.get('profileContext')?.name,dir=absHome(),file=path.join(dir,'catalog-'+hash(owner)+'.sqlite');const same=()=>typeof owner==='string'&&!!owner.trim()&&ctx.get('profileContext')?.name===owner;
  const dbCall=(write,fn)=>{if(!same()||!write&&!fs.existsSync(file))return; if(write)fs.mkdirSync(dir,{recursive:true,mode:0o700});const db=new DatabaseSync(file,{readOnly:!write});try{if(write)db.exec('PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,cwd TEXT NOT NULL,born INTEGER NOT NULL,title TEXT) STRICT');return fn(db);}finally{db.close();}};
@@ -20,6 +20,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  // This catalogue is metadata for the two owner management pages only. Never feed
  // its rows into catalog(), select(), model tools, or a restoration/open API.
  const candidates=new WeakMap(),tickets=new Map(),manualSessions=new WeakMap();
+ const lineage=h=>hash([h.origin,h.parentSession,h.isSeeded,h.delegationDepth]);
  async function managementGroups({verify=false,sessionIds=[]}={}){
   const selected=verify?new Set(sessionIds):null;
   if(!same())throw Error('profile changed');
@@ -43,7 +44,8 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
    else {const r=permits.get(id);try{if(match(h,r))owned={id,cwd:r.cwd,loaded:false,revision:snap.revision};else reason='profile_unverified';}catch{reason='workspace_unavailable';}}
    if(owned)cwd=owned.cwd;const g=bucket(cwd);if(!g)return;
    const r=permits.get(id);const row={...owned,id,cwd,title:verify?null:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
-   if(!loaded&&reason==='profile_unverified'&&!r&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd)candidates.set(row,{id,cwd,born:h.createdAt,revision:snap.revision,identity:p.identity,workspaceId:g.workspaceId});}catch{/* unavailable workspace */}}
+   const derived=reason==='derived_session',ref=refs[0];
+   if((derived||!loaded&&reason==='profile_unverified')&&!r&&refs.length===1&&ref.formatStatus==='current'&&ref.revision&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&lineage(ref.header)===lineage(h))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref.revision,identity:p.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
    if(!g.seen)g.seen=new Set();if(!g.seen.has(id)){g.seen.add(id);g.sessions.push(row);}
   }
   for(const snap of snaps){const id=snap?.header?.id;if(!byId.has(id))byId.set(id,[]);byId.get(id).push(snap);}
@@ -65,20 +67,22 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   return entity?.path===cwd?title(entity.title):null;
  }
  // A short-lived one-shot ticket authorizes only an owner-confirmed import, never select()/owns().
- const manualCurrent=c=>!!c&&same()&&persist()?.identity===c.identity&&!service.get(c.id)&&!receipts.get(c.id)&&rc(c.cwd)===c.cwd;
+ const manualCurrent=c=>!!c&&same()&&persist()?.identity===c.identity&&(service.get(c.id)??null)===c.live&&(!c.live||c.live.seq===c.seq&&lineage(c.live.header)===c.lineage)&&!receipts.get(c.id)&&rc(c.cwd)===c.cwd;
  function issueManual(row){const c=candidates.get(row);if(!manualCurrent(c))return;while(tickets.size>=256)tickets.delete(tickets.keys().next().value);const token=randomBytes(32).toString('hex');tickets.set(token,{...c,expires:Date.now()+300000});return token;}
- const manualHeader=(h,c)=>h?.delegationDepth!==undefined&&h.delegationDepth!==0?false:match(h,c);
+ const manualHeader=(h,c)=>h?.id===c.id&&h.createdAt===c.born&&h.cwd===c.cwd&&lineage(h)===c.lineage&&(c.derived||match(h,c));
  const validManual=s=>manualCurrent(manualSessions.get(s));
  async function recheckManual(s){const c=manualSessions.get(s);if(!manualCurrent(c))return false;const snap=await persist().stat(c.id,{signal:AbortSignal.timeout(5000)});return manualCurrent(c)&&snap?.formatStatus==='current'&&snap.revision===c.revision&&manualHeader(snap.header,c);}
  async function resolveManual(row,token,abort){const c=tickets.get(token),now=candidates.get(row);tickets.delete(token);
-  if(!now||!c||Date.now()>=c.expires||!manualCurrent(c)||['id','cwd','born','workspaceId','revision','identity'].some(k=>now[k]!==c[k]))return null;
+  if(!now||!c||Date.now()>=c.expires||!manualCurrent(c)||['id','cwd','born','workspaceId','revision','identity','lineage','derived','live','seq'].some(k=>now[k]!==c[k]))return null;
   const p=persist(),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000),snap=await p.stat(c.id,{signal});
   if(signal.aborted||!manualCurrent(c)||snap?.formatStatus!=='current'||snap.revision!==c.revision||!manualHeader(snap.header,c))return null;
-  const h=await p.open(c.id,'read',{signal}),events=[];try{if(signal.aborted||!manualCurrent(c)||h.id!==c.id||h.access!=='read'||h.inheritedEventCount!==0||!manualHeader(h.header,c))return null;
-   for(;;){const page=await h.read(events.length,128,{signal});if(signal.aborted||!manualCurrent(c)||!Array.isArray(page.events)||page.events.length>128||events.length+page.events.length>8192)return null;
-    for(const e of page.events){if(e?.seq!==events.length)return null;events.push(e);}if(page.events.length<128)break;}
+  const h=await p.open(c.id,'read',{signal}),events=[];let first;try{first=h.inheritedEventCount;if(signal.aborted||!manualCurrent(c)||h.id!==c.id||h.access!=='read'||!Number.isSafeInteger(first)||first<0||first>Number.MAX_SAFE_INTEGER-8192||!c.derived&&first!==0||c.live&&first!==c.live.inheritedEventCount||!manualHeader(h.header,c))return null;
+   // Never read or expose the inherited prefix: its source may be in a different privacy domain.
+   for(;;){const page=await h.read(first+events.length,128,{signal});if(signal.aborted||!manualCurrent(c)||!Array.isArray(page.events)||page.events.length>128||events.length+page.events.length>8192)return null;
+    for(const e of page.events){if(e?.seq!==first+events.length)return null;events.push(e);}if(page.events.length<128)break;}
   }finally{await h.close();}
-  const s={id:c.id,header:snap.header,inheritedEventCount:0,seq:events.length,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=0&&n<events.length,eventAt:n=>events[n]};manualSessions.set(s,c);return !signal.aborted&&await recheckManual(s)?s:null;
+  const seq=first+events.length;if(c.live&&seq!==c.seq)return null;
+  const s={id:c.id,header:snap.header,inheritedEventCount:first,seq,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=first&&n<seq,eventAt:n=>Number.isSafeInteger(n)&&n>=first&&n<seq?events[n-first]:undefined};manualSessions.set(s,c);return !signal.aborted&&await recheckManual(s)?s:null;
  }
  const valid=s=>{const c=auth.get(s);if(!c)return loaded(s?.id)===s;const r=receipts.get(s.id);return same()&&persist()?.identity===c.identity&&!service.get(s.id)&&match(s.header,r)&&r.cwd===c.cwd;};
  const recheck=async s=>{if(!valid(s))return false;const c=auth.get(s);if(!c)return true;const snap=await persist().stat(s.id,{signal:AbortSignal.timeout(5000)});return snap?.revision===c.rev&&snap.formatStatus==='current'&&valid(s)&&match(snap.header,receipts.get(s.id));};

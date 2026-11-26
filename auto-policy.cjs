@@ -166,6 +166,9 @@ function historyDirective(raw,mode='source') {
     .replace(/(?:怕|担心|以免|免得)(?:自己|我)?(?:会)?(?:忘记|忘了|忘掉)/gu,' ');
 
   if(previousWithdrawal(raw))return 'retract';
+  // Archive refusal is a content veto; only ongoingArchiveRefusal decides whether
+  // the workspace switch should change. Local requests must not become quotations.
+  if(/(?:不要|不用|不必|别|请勿|禁止|莫|勿|不许|不得|停止|暂停)(?:再|继续)?(?:把[^。！？；\n]{0,64})?(?:归档|留档|存档)/u.test(t))return 'deny';
   // Share the actual tool grammar, including 移除; selectors may contain the entire refused quote.
   if(require('./curated-forget.cjs').request(raw))return 'deny';
   if(mode==='source' && require('./intent.cjs').controlIntent(t))return 'deny';

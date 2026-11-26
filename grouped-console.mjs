@@ -28,10 +28,22 @@ export async function groupedRequest(op,request,a,{directory,use,manualImport,si
  }
  if(op==='workspaceSessions'){const p=pageOf(group.sessions,page),ids=p.items.filter(s=>!managing||s.actionable===true).map(s=>s.id),flags=ids.length?directory.flags(group.cwd,ids):[],values=new Map(ids.map((id,i)=>[id,!!flags[i]]));return ok({...p,workspaceId:a.workspaceId,items:p.items.map(({id,title,loaded,actionable,reason})=>({id,title,loaded,...(managing?{actionable,reason}:{}),...(values.has(id)?{sessionIsolated:values.get(id),globalIsolated,isolated:globalIsolated||values.get(id)}:{})}))});}
  const byId=new Map(group.sessions.map(s=>[s.id,s])),rows=a.sessionIds.map(id=>byId.get(id));const manual=id=>tokens&&Object.hasOwn(tokens,id);
- if(rows.some((r,i)=>manual(a.sessionIds[i])?!r||!manualImport||r.loaded||r.reason!=='profile_unverified':r?.actionable!==true))return fail('session_unavailable');
- const sessions=[];for(const row of rows){if(signal?.aborted)return fail('stale_session');const s=manual(row.id)?await directory.resolveManual(row,tokens[row.id],signal):await directory.resolve(row);if(!s||!Number.isSafeInteger(s.seq)||s.seq<0)return fail('session_unavailable');sessions.push(s);}
- const valid=s=>manual(s.id)?directory.validManual(s):directory.valid(s);
- if(!(await Promise.all(sessions.map(s=>manual(s.id)?directory.recheckManual(s):directory.recheck(s)))).every(Boolean)||!sessions.every(valid)||signal?.aborted)return fail('stale_session');
- if(op==='setSessionIsolation')return ok({updated:use(sessions[0],true,db=>db.setSessionIsolation(sessions.map(s=>({id:s.id,last:s.seq-1,verify:(n,predicate)=>{if(!Number.isSafeInteger(n)||n<0||n>=s.seq||!s.isOwnSeq(n))return false;const e=s.eventAt(n),raw=e?.seq===n&&nativeUserAppend(e)?nativeUserText(e.data):null;return typeof raw==='string'&&predicate(raw);}})),a.enabled)),globalIsolated});
- const items=sessions.map(s=>{try{if(!valid(s)||signal?.aborted||config.conversationArchive===false)return {id:s.id,status:'stale_session',inserted:0};const r=manual(s.id)?manualImport(s):use(s,true,db=>importSelected(s,db,getSince));return {id:s.id,status:r.status,inserted:r.inserted??0};}catch{return {id:s.id,status:'unavailable',inserted:0};}});return ok({items,inserted:items.reduce((n,r)=>n+r.inserted,0)});
+ if(op==='importSessions'){
+  const items=[];for(const [i,id] of a.sessionIds.entries()){
+   const row=rows[i],one=async()=>{
+    if(signal?.aborted)return {status:'stale_session'};if(config.conversationArchive===false)return {status:'disabled'};
+    if(manual(id)?!manualImport||!row||!['profile_unverified','derived_session'].includes(row.reason):row?.actionable!==true)return {status:row?.reason??'session_unavailable'};
+    const s=manual(id)?await directory.resolveManual(row,tokens[id],signal):await directory.resolve(row);
+    if(!s||s.id!==id||!Number.isSafeInteger(s.seq)||s.seq<0)return {status:'session_unavailable'};
+    if(!(manual(id)?await directory.recheckManual(s):await directory.recheck(s))||!(manual(id)?directory.validManual(s):directory.valid(s))||signal?.aborted)return {status:'stale_session'};
+    if(config.conversationArchive===false)return {status:'disabled'};return manual(id)?manualImport(s):use(s,true,db=>importSelected(s,db,getSince));
+   };
+   let r;try{r=await one();}catch{r={status:'unavailable'};}items.push({id,status:r.status,inserted:r.inserted??0,referenceCount:r.referenceCount??0,skippedCount:r.skippedCount??0});
+  }
+  const sum=k=>items.reduce((n,r)=>n+r[k],0);return ok({items,inserted:sum('inserted'),referenceCount:sum('referenceCount'),skippedCount:sum('skippedCount')});
+ }
+ if(rows.some(r=>r?.actionable!==true))return fail('session_unavailable');
+ const sessions=[];for(const row of rows){if(signal?.aborted)return fail('stale_session');const s=await directory.resolve(row);if(!s||!Number.isSafeInteger(s.seq)||s.seq<0)return fail('session_unavailable');sessions.push(s);}
+ if(!(await Promise.all(sessions.map(directory.recheck))).every(Boolean)||!sessions.every(directory.valid)||signal?.aborted)return fail('stale_session');
+ return ok({updated:use(sessions[0],true,db=>db.setSessionIsolation(sessions.map(s=>({id:s.id,last:s.seq-1,verify:(n,predicate)=>{if(!Number.isSafeInteger(n)||n<0||n>=s.seq||!s.isOwnSeq(n))return false;const e=s.eventAt(n),raw=e?.seq===n&&nativeUserAppend(e)?nativeUserText(e.data):null;return typeof raw==='string'&&predicate(raw);}})),a.enabled)),globalIsolated});
 }
