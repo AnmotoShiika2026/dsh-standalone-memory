@@ -1,6 +1,7 @@
 // Owner UI application service. Not a model tool; only a host-verified UI adapter may mount it.
 import fs from 'node:fs';import path from 'node:path';import policy from './auto-policy.cjs';
 import {groupedRequest,groupedOps} from './grouped-console.mjs';import {profileReceipts,nativeDirectory} from './profile-directory.mjs';
+import {catalogCache} from './catalog-cache.mjs';
 import {validOllamaModel} from './ollama-provider.mjs';
 import {nativeUserText,nativeUserAppend} from './native-user.mjs';
 import {policyReadDenied} from './forget-host.mjs';import {consoleHistory} from './history.mjs';import {verifySemantic,rankVerified} from './semantic-host.mjs';import {verified as archiveText} from './archive-host.mjs';import {importSelected} from './import-host.mjs';
@@ -16,8 +17,13 @@ export function createLoadedDirectory(ctx){return nativeDirectory(ctx,profileRec
 const noStatus={enabled:true,since:0,epoch:'default-daily',assistantGuarded:false};
 const status=(db,config)=>({...db?.archiveStatus()??noStatus,profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,isolated:config.sessionIsolation===true||db?.isolated===true});
 const date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
-export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,getSince=()=>null,directModel,ollama}){let pulling=false;return async (request,signal)=>{
+export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
  try{if(!plain(request)||Object.keys(request).some(k=>!['op','sessionId','args','confirm'].includes(k)))return fail('invalid_request');const {op,sessionId,confirm,args:a={}}=request;
+ if(op==='cachedDirectory')return Object.keys(request).length===1?ok({groups:cache.read()}):fail('invalid_request');
+ if(op==='workspaces'&&directory&&a?.purpose&&(!a.page||a.page===1)){
+   const wrapped={...directory,managementGroups:async(...args)=>{const groups=await directory.managementGroups(...args);cache.record(groups);return groups;}};
+   return await groupedRequest(op,request,a,{directory:wrapped,use,config,getSince});
+ }
  if(op==='ollamaModels'){
    if(sessionId!==undefined||confirm!==undefined||!plain(a)||Object.keys(a).length)return fail('invalid_request');
    return ollama?ok({models:await ollama.list(signal)}):fail('unavailable');
@@ -36,7 +42,7 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
    if(confirm!==true)return fail('confirmation_required');if(pulling)return fail('install_busy');pulling=true;
    try{const r=await directModel.install(a.model,signal);return r?.ok===true&&r.model===a.model?ok({installed:a.model}):fail('install_failed');}catch{return fail('install_failed');}finally{pulling=false;}
  }
- if(groupedOps.has(op))return await groupedRequest(op,request,a,{directory,use,config,getSince});
+ if(groupedOps.has(op))return await groupedRequest(op,request,a,{directory,use,manualImport,signal,config,getSince});
  if(typeof op!=='string'||!Object.hasOwn(spec,op)||!valid(a,spec[op])||(confirm!==undefined&&typeof confirm!=='boolean'))return fail('invalid_request');
  if(op==='sessions')return sessionId===undefined?ok(await catalog(a.page??1)):fail('invalid_request');
  if(!str(sessionId,512))return fail('select_session');if(writes.has(op)&&confirm!==true)return fail('confirmation_required');

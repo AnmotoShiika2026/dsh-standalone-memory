@@ -13,6 +13,8 @@ function panel(){
  return {calls,rows,fail(){fail=true},nodes,button:t=>nodes().find(n=>n.type==='button'&&n.children.includes(t)),check:t=>nodes().find(n=>n.props['aria-label']===t)};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
+test('both management tabs place their only refresh action in the header',async()=>{const p=panel();for(const tab of ['导入旧对话','会话记忆隔离']){p.button(tab).props.onClick();await tick();const refresh=p.button('刷新会话清单');assert.ok(p.nodes().find(n=>n.type==='header')?.children.some(n=>n?.children?.includes('刷新会话清单')));assert.ok(refresh);assert.ok(!p.nodes().some(n=>n.children.some(t=>typeof t==='string'&&t.includes('包括不能操作的项目'))));}});
+test('manual legacy import tickets are sent only at confirmation',async()=>{const p=panel();p.rows[1].manualImportToken='a'.repeat(64);p.button('导入旧对话').props.onClick();await tick();p.check('全选会话').props.onChange({target:{checked:true}});await p.button('核验所选').props.onClick();assert.ok(!p.calls.some(c=>c.op==='importSessions'));await p.button('开始导入').props.onClick();const r=p.calls.find(c=>c.op==='importSessions');assert.equal(r.args.manualImportTokens?.cold,'a'.repeat(64));});
 test('batch selection includes tentative cold rows; only independently verified rows reach import',async()=>{
  const p=panel();p.button('导入旧对话').props.onClick();await tick();p.check('全选会话').props.onChange({target:{checked:true}});
  assert.ok(p.nodes().some(n=>n.children.some(x=>typeof x==='string'&&x.includes('已勾选 2 个'))));
