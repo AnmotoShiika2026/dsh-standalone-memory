@@ -159,7 +159,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','把所选旧会话的可见原文复制到本地归档。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.17.0'},'v0.17.0')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.18.0'},'v0.18.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
@@ -209,7 +209,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     return h('div',{style:layout},field('筛选工作区',workspace,setWorkspace),field('筛选会话名称',name,setName),(name||workspace)&&h('button',{type:'button',disabled,onClick:clear},'清除筛选'));
   }
   const manualReason=reason=>reason==='profile_unverified'||reason==='derived_session';
-  const selectable=(s,isolation)=>s.actionable||s.reason==='profile_unverified'||(!isolation&&s.reason==='derived_session');
+  const selectable=(s,isolation)=>s.actionable||(!isolation&&manualReason(s.reason));
   function SessionChooser({catalog,selected,expanded,onExpand,onCheck,disabled,isolation,filtering}){
     const all=catalog.flatMap(w=>w.items),available=all.filter(s=>selectable(s,isolation));
     function box(label,rows,caption,title){
@@ -232,20 +232,6 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     const [expanded,setExpanded]=React.useState({isolation:new Set(),legacy:new Set()}),[pending,setPending]=React.useState(null);
     const [busy,setBusy]=React.useState(false),[message,setMessage]=React.useState('');
     const [catalogIssue,setCatalogIssue]=React.useState(''),[refs,setRefs]=React.useState(null);
-    const [reviewRows,setReviewRows]=React.useState([]),tickets=React.useRef(new Map());
-    function forgetReviews(){tickets.current.clear();setReviewRows([]);}
-    async function decideReview(row,proceed){
-      if(lock.current||tab!=='legacy'||!tickets.current.has(row.key))return;
-      const ticket=tickets.current.get(row.key);tickets.current.delete(row.key);
-      const finish=note=>setReviewRows(list=>list.map(item=>item===row?{...item,note}:item));
-      if(!proceed){finish('已放弃：本次未写入该会话。');return;}
-      writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);
-      try{const data=await invoke({op:'importSessions',confirm:true,args:{workspaceId:row.workspaceId,sessionIds:[row.id],reviewTickets:{[row.id]:ticket}}});
-        if(seq.current!==run)return;const r=data?.items?.[0];
-        if(data?.items?.length!==1||r?.id!==row.id||['inserted','referenceCount','skippedCount'].some(k=>!count(r[k])||r[k]!==data[k]))throw new DisplayError(uncertain);
-        finish(r.status==='ok'?'已跳过隐私范围；原话 '+r.inserted+'，参考 '+r.referenceCount+'，跳过 '+r.skippedCount+'。':'未能确认导入，请重新核验。'+(lookup(reasons,r.status)||''));
-      }catch(e){if(seq.current===run)finish('未能确认导入，请重新核验。'+safeMessage(e));}finally{if(seq.current===run){lock.current=false;writing.current=false;setBusy(false);}}
-    }
     async function readReferences(w,s,page){
       if(tab!=='legacy'||!ready||filtering||lock.current||imports.size!==1||!imports.has(s.key))return;
       const run=++seq.current;lock.current=true;setBusy(true);setRefs(null);setMessage('');
@@ -255,7 +241,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         setRefs({key:s.key,label:s.label,page,nextPage:d.nextPage,items:d.items});
       }catch(e){if(seq.current===run)setMessage(safeMessage(e));}finally{if(seq.current===run){lock.current=false;setBusy(false);}}
     }
-    const lock=React.useRef(false),seq=React.useRef(0);React.useEffect(()=>()=>{++seq.current;lock.current=false;tickets.current.clear();},[]);
+    const lock=React.useRef(false),seq=React.useRef(0);React.useEffect(()=>()=>{++seq.current;lock.current=false;},[]);
     const [name,setName]=React.useState(''),[workspace,setWorkspace]=React.useState('');
     const filtering=!!(name.trim()||workspace.trim());
     const clear=()=>{setName('');setWorkspace('');setPending(null);setRefs(null);setMessage('')};
@@ -287,7 +273,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         if(t==='isolation'){setBase(nextBase);setIso(nextIso)}if(t==='legacy')setImports(nextImport);previous.current[t]=next;setCatalog(next);setReady(true);
       }catch(e){if(seq.current===run)setCatalogIssue(safeMessage(e))}finally{if(seq.current===run){setBusy(false);lock.current=false}}
     }
-    function switchTab(t){if(writing.current||t===tab)return;forgetReviews();++seq.current;lock.current=false;setReady(false);setCatalog(previous.current[t]||null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
+    function switchTab(t){if(writing.current||t===tab)return;++seq.current;lock.current=false;setReady(false);setCatalog(previous.current[t]||null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
     function check(rows,on){if(lock.current||!ready)return;setRefs(null);for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
     function plan(){
       const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>selectable(s,isolation)&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
@@ -334,30 +320,27 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       finally{if(seq.current===run){lock.current=false;setBusy(false);}}
     }
     async function submit(){
-      if(filtering||!pending||!ready||lock.current)return;writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');
-      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();const receipts=[],reviews=[];let success=0,failed=0,inserted=0,references=0,skipped=0;
+      const batch=isolation?plan():pending;
+      if(filtering||!batch?.length||!ready||lock.current)return;writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');
+      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();const receipts=[];let success=0,failed=0,inserted=0,references=0,skipped=0;
       function fail(w,why,n){failed+=n;const k=JSON.stringify([w.workspaceId,why]);errors.set(k,{w,why,n:(errors.get(k)?.n||0)+n})}
-      try{for(const w of pending){for(const enabled of isolation?[true,false]:[null]){
+      try{for(const w of batch){for(const enabled of isolation?[true,false]:[null]){
         const rows=isolation?w.items.filter(s=>iso.has(s.key)===enabled):w.items;
         for(let i=0;i<rows.length;i+=20){if(seq.current!==run)return;const chunk=rows.slice(i,i+20),sessionIds=chunk.map(s=>s.id);
           try{const data=await invoke({op:isolation?'setSessionIsolation':'importSessions',args:{workspaceId:w.workspaceId,sessionIds,...(isolation?{enabled}:chunk.some(s=>s.manualImportToken)?{manualImportTokens:Object.fromEntries(chunk.filter(s=>s.manualImportToken).map(s=>[s.id,s.manualImportToken]))}:{})},confirm:true});
             if(isolation){if(data.updated!==chunk.length||typeof data.globalIsolated!=='boolean')throw new DisplayError(uncertain);
-              for(const s of chunk)if(enabled)nextBase.add(s.key);else nextBase.delete(s.key);for(const s of chunk)intents.current.isolation.delete(s.key);success+=chunk.length;
+              for(const s of chunk)if(enabled)nextBase.add(s.key);else nextBase.delete(s.key);for(const s of chunk){intents.current.isolation.delete(s.key);receipts.push(w.displayName+' · '+s.label+'：已保存（'+(enabled?'隔离开启':'隔离取消')+'）'+(data.globalIsolated?'；全局隔离仍生效。':''));}success+=chunk.length;
             }else{
               if(!Array.isArray(data.items)||data.items.length!==chunk.length||new Set(data.items.map(r=>r?.id)).size!==chunk.length||data.items.some(r=>!sessionIds.includes(r?.id)))throw new DisplayError(uncertain);
               for(const k of ['inserted','referenceCount','skippedCount'])if(!count(data[k])||data.items.some(r=>!count(r[k]))||data.items.reduce((n,r)=>n+r[k],0)!==data[k])throw new DisplayError(uncertain);
               inserted+=data.inserted;references+=data.referenceCount;skipped+=data.skippedCount;
               for(const s of chunk){const r=data.items.find(x=>x.id===s.id),why=r.status==='ok'?(r.inserted+r.referenceCount?'已导入':'无新增或已存在'):(r.status==='privacy_boundary'?'检测到隐私要求或无法判定其作用范围，本会话未写入。':r.status==='timeout'?'本次读取超时，未确认导入。':lookup(reasons,r.status)||lookup(blockedLabels,r.status)||uncertain);
-                if(r.status==='privacy_review'&&typeof r.reviewTicket==='string'&&/^[a-f0-9]{64}$/.test(r.reviewTicket)&&count(r.reviewCount)&&r.reviewCount>0&&!r.inserted&&!r.referenceCount){
-                  reviews.push({key:s.key,workspaceId:w.workspaceId,id:s.id,label:w.displayName+' · '+s.label,reviewCount:r.reviewCount,ticket:r.reviewTicket});remaining.delete(s.key);intents.current.legacy.delete(s.key);continue;
-                }
                 receipts.push(w.displayName+' · '+s.label+'：'+(r.status==='ok'&&r.inheritedOnly===true?'仅有继承历史，无本会话新增对话':why)+(r.status==='ok'?'（原话 '+r.inserted+'，参考 '+r.referenceCount+'，跳过 '+r.skippedCount+'）':'')+(count(r.inheritedCount)&&r.inheritedCount>0?'；未复制继承事件 '+r.inheritedCount+' 个':''));
                 if(r.status==='ok'){success++;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,why,1);}
             }
-          }catch(e){const why=safeMessage(e);fail(w,why,chunk.length);if(!isolation)for(const s of chunk)receipts.push(w.displayName+' · '+s.label+'：'+why+'（数量未核实）');}
+          }catch(e){const why=safeMessage(e);fail(w,why,chunk.length);for(const s of chunk)receipts.push(w.displayName+' · '+s.label+'：'+why+(isolation?'（未确认保存）':'（数量未核实）'));}
         }
       }}if(seq.current!==run)return;
-        tickets.current=new Map(reviews.map(r=>[r.key,r.ticket]));setReviewRows(reviews.map(({ticket,...row})=>row));
         setBase(nextBase);setImports(remaining);setMessage(h('span',null,'成功 '+success+' 个会话'+(isolation?'。':'，本次新增 '+inserted+' 条归档原文，参考 '+references+' 条，跳过 '+skipped+' 条。'),...receipts.map((r,i)=>h('span',{key:'receipt'+i},'\n'+r)),failed?'\n'+failed+' 个会话未能确认；已保留待处理项。请先核对状态。':'',...[...errors].map(([key,{w,why,n}])=>h('span',{key,title:w.cwd},'\n'+n+' 个 · '+w.displayName+'：'+why))));
       }finally{if(seq.current===run){writing.current=false;lock.current=false;setBusy(false)}}
     }
@@ -371,19 +354,18 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
         tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),grouped?btn('刷新会话清单',()=>refresh()):h('p',null,pageInfo[tab][1])),
           tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):grouped?null:h('div',{className:'stm-box'},h('p',null,'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&catalog&&(ready?h(DataActions,{invoke,catalog}):h('ul',{'aria-label':'缓存会话目录'},...catalog.map(w=>h('li',{key:w.workspaceId},workspaceName(w),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label))))))))),
-        grouped&&h('section',null,h('p',null,isolation?'勾选需要单独保存记忆的会话。保存只修改有变化的会话；全局隔离开启时仍优先生效。':'选择要复制可见原文的旧会话。只写入本地归档，不写精选记忆。'),
+        grouped&&h('section',null,h('p',null,isolation?'勾选并保存，将该会话的记忆移入私域；取消勾选并保存，将其移回同一工作区共享。保存只修改本次有变化的项目，全局隔离优先。':'手动选择并确认后，仅将所选旧会话复制到本地归档，不写精选记忆，不修改原会话。'),
           filterFields(name,workspace,v=>{setPending(null);setName(v)},v=>{setPending(null);setWorkspace(v)},clear,busy),
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
           h('div',{style:{maxHeight:'min(40vh,22rem)',overflowY:'auto',margin:'8px 0'}},chooser),
-          btn('核验所选',verify,!ready||!size||!!pending||filtering),
-          ...(tab==='legacy'?reviewRows:[]).map(row=>h('section',{key:row.key,className:'stm-box','aria-label':row.label+' · 隐私复核'},h('h4',null,row.label+' · 隐私复核'),row.note?h('p',{role:'status'},row.note):h('div',null,h('p',null,'检测到 '+row.reviewCount+' 处措辞可能涉及隐私，但范围不明确。本次尚未写入该会话。可以跳过涉及的消息及同轮回复，仅导入其余内容；也可以放弃整个会话。离开本页不会继续导入。'),btn('跳过涉及消息和同轮回复，导入其余',()=>decideReview(row,true)),btn('放弃整个会话',()=>decideReview(row,false))))),
+          isolation?btn('保存隔离变更',submit,!ready||!size||filtering):btn('核验所选',verify,!ready||!size||!!pending||filtering),
           refTarget&&btn('查看已导入参考资料',()=>readReferences(work[0],refTarget,1)),
           refTarget&&refs?.key===refTarget.key&&h('section',{'aria-label':'已导入参考资料',className:'stm-box'},h('h4',null,refs.label+' · 参考资料 · 第 '+refs.page+' 页'),h('p',null,'参考资料不是本人原话，不作记忆依据。'),refs.items.length?h('ol',null,...refs.items.map((r,i)=>h('li',{key:i},h('small',null,r.role+' · 来源序号 '+r.source.seq),h('pre',{style:outputStyle},r.text)))):h('p',null,'没有已导入的参考资料。'),refs.page>1&&btn('上一页参考资料',()=>readReferences(work[0],refTarget,refs.page-1)),refs.nextPage&&btn('下一页参考资料',()=>readReferences(work[0],refTarget,refs.nextPage)),btn('关闭参考资料',()=>setRefs(null))),
         pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：'+(isolation?'保存隔离':'导入旧会话')),
           h('p',null,pending.length+' 个工作区，'+pending.reduce((n,w)=>n+w.items.length,0)+' 个会话'),...pending.map(w=>h('p',{key:w.workspaceId,title:w.cwd},w.displayName+' · '+w.items.length+' 个会话'+(isolation?'（开启 '+w.items.filter(s=>iso.has(s.key)).length+'，取消 '+w.items.filter(s=>!iso.has(s.key)).length+'）':''))),
           h('details',null,h('summary',null,'核对所选会话'),h('div',{style:{maxHeight:'12rem',overflowY:'auto'}},...pending.map(w=>h('section',{key:w.workspaceId},h('strong',{title:w.cwd},w.displayName),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label,isolation?(iso.has(s.key)?' · 开启隔离':' · 取消隔离'):''))))))),
           pending.some(w=>w.items.some(s=>s.manualImportToken))&&h('p',null,'以下旧会话需要你逐项核对。开始导入仅允许这次复制，不赋予其他工具或隔离权限：'+pending.flatMap(w=>w.items.filter(s=>s.manualImportToken).map(s=>w.displayName+' · '+s.label)).join('；')),
-          h('p',null,isolation?'开启会将该会话可核验的旧记忆移入私域，不能确认的部分封存。取消只影响以后的读写，不会把原有私域记录放回共享范围。':'可核验的本人原话和可见回复进入原文归档；不能证明是本人原话的可导入文本仅存为参考资料，不作为本人原话或记忆依据。其余内容跳过，不修改 DSH 自身聊天。'),
+          h('p',null,'可核验的本人原话和可见回复进入原文归档；不能证明是本人原话的可导入文本仅存为参考资料，不作为本人原话或记忆依据。其余内容跳过，不修改 DSH 自身聊天。'),
           h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit)))),
         catalog&&!ready&&h('p',{role:'status'},busy?'缓存目录（只读），正在刷新…':'缓存目录（只读），请刷新后再操作。'),
         busy&&h('p',{role:'status'},'正在等待宿主回执…'),catalogIssue&&h('p',{role:'alert'},catalogIssue),message&&h('p',{role:'status',style:outputStyle},message)))

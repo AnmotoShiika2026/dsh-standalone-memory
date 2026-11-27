@@ -45,7 +45,7 @@ const unblockedSlot = `(NOT EXISTS(SELECT 1 FROM mem_reverse_pending p WHERE p.s
 function sessionProject(workspace,id){return 'session:'+createHash('sha256').update(JSON.stringify([workspace,id])).digest('hex');}
 class Store {
   #path; #db; #project; #workspace; #sid; #archive; #insideTransaction=false;
-  constructor(dbPath, project, {sessionId=null,actorId=null}={}) {
+  constructor(dbPath, project, {sessionId=null,actorId=null,globalIsolation}={}) {
     this.#workspace=string(project,'project',4096);
     this.#sid=sessionId===null?null:string(sessionId,'session',512);
     // Not an absolute path: cannot collide with a host canonical workspace key.
@@ -164,14 +164,15 @@ class Store {
           if(!this.#validPosition(p.sessionId,p.seq)||p.block!==0||p.utf16Offset!==0||p.utf16Length!==raw.length||row.digest!==createHash('sha256').update(raw).digest('hex')||!this.historyAllowed(p.sessionId,p.seq,raw)||this.#behindFloor(p.sessionId,p.seq))seal.run(row.r);
         }}this.#db.prepare('INSERT INTO curated_policy_epoch_v1 VALUES(?)').run(this.#project);
       });
+      if(globalIsolation===false&&this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='deferred_share_v1'").get()&&this.#db.prepare('SELECT 1 FROM deferred_share_v1 WHERE workspace=? LIMIT 1').get(project))this.#tx(()=>iso.reconcile(this.#db,project));
     } catch (e) { this.#db.close(); throw e; }
   }
   get isolated(){return this.#sid!==null;}
   sessionSelected(id){return require('./session-isolation.cjs').selected(this.#db,this.#workspace,id);}
-  setSessionIsolation(members,enabled){
-    // Run the ordinary per-domain legacy quarantine BEFORE admitting verified new rows.
-    if(enabled)for(const {id} of members)new Store(this.#path,this.#workspace,{sessionId:id}).close();
-    return this.#tx(()=>require('./session-isolation.cjs').set(this.#db,this.#workspace,members,enabled));}
+  setSessionIsolation(members,enabled,{global=false}={}){
+    const ids=Array.isArray(members)?members.map(m=>typeof m==='string'?m:m?.id):[];
+    if(typeof enabled!=='boolean'||typeof global!=='boolean'||!ids.length||ids.length>20||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id.trim()||id.length>512||!id.isWellFormed()))throw Error('Invalid isolation selection');
+    return this.#tx(()=>require('./session-isolation.cjs').set(this.#db,this.#workspace,ids,enabled,global));}
   #tx(fn) {
     if(this.#insideTransaction)return fn(); // nested synchronous writes belong to the batch
     this.#db.exec('BEGIN IMMEDIATE'); this.#insideTransaction=true;
@@ -600,12 +601,11 @@ class Store {
   });}
   resumeArchiveReplies(){return this.#tx(()=>this.#archive.resume());}
   archiveStatus(){return this.#archive.status();}
-  archiveReviewFence(sid){if(!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid))throw Error('Scope');const row=(sql,...args)=>this.#db.prepare(sql).get(...args)??null;return createHash('sha256').update(JSON.stringify([this.#project,this.#sid,this.archiveStatus(),row('SELECT seq FROM history_floor WHERE project=? AND sid=?',this.#project,sid),row('SELECT count(*) n,max(seq) last FROM history_denied WHERE project=? AND sid=?',this.#project,sid),row('SELECT cut,following FROM archive_reply_fence WHERE project=? AND sid=?',this.#workspace,sid),row('SELECT cut FROM import_reference_cut_v1 WHERE workspace=? AND sid=?',this.#workspace,sid)])).digest('hex');}
   setArchiveEnabled(on){return this.#tx(()=>this.#archive.set(on));}
   archiveImportTurns({epoch,sid,turns,since=0}){return this.#tx(()=>{
     const st=this.archiveStatus();if(!st.enabled||st.epoch!==epoch||!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid)||!Array.isArray(turns))throw Error('Archive import authorization changed.');
     if(!Number.isSafeInteger(since)||since<0)throw Error('Invalid import policy');
-    return turns.reduce((n,t)=>t.user?.ts>since?n+this.archiveTurn({epoch,sid,user:t.user,assistant:t.assistant}):n,0);
+    return turns.reduce((n,t)=>t.user?.ts>since&&this.#validPosition(sid,t.user.seq)&&!this.#behindFloor(sid,t.user.seq)?n+this.#archive.importTurn({epoch,sid,user:t.user,assistant:t.assistant&&!this.#behindFloor(sid,t.assistant.seq)?t.assistant:null}):n,0);
   });}
   archiveImportSelected({epoch,sid,turns,references,since}){return this.#tx(()=>{
     const inserted=this.archiveImportTurns({epoch,sid,turns,since});let referenceCount=0;

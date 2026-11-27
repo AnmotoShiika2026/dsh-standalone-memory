@@ -94,7 +94,7 @@ export function apply(ctx,config={}){
   const ollama=createOllama();
   let builtin;
   const rank=createEmbeddingRank(()=>config.vector,(q,rows,opts)=>(builtin??=selector.select(pc).rank)(q,rows,opts),{ollama,localEmbed:(model,input,{signal})=>embedLocalModel(model,input,{root:modelRoot(),signal})});
-  const openStore=c=>new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{sessionId:config.sessionIsolation===true?c.session.id:null,actorId:c.session.id});
+  const openStore=c=>new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{sessionId:config.sessionIsolation===true?c.session.id:null,actorId:c.session.id,globalIsolation:config.sessionIsolation===true});
   const consoleScope=createLoadedDirectory(ctx);
   const withStore=(s,write,fn)=>{const cold=consoleScope.directory.owns(s);if(!s||!cold&&ctx.sessions.get(s.id)!==s)throw Error('A current host session is required.');const c=context(ctx,{agent:{id:s.id}},cold?s:undefined),file=path.join(c.dir,c.token+'.sqlite');if(!write&&!fs.existsSync(file))return undefined;fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{const result=fn(db);if(result instanceof Promise)return result.then(value=>{if(config.sessionIsolation!==true&&db.isolated!==db.sessionSelected(s.id))throw Error('Session isolation changed.');return value;}).finally(()=>db.close());db.close();return result;}catch(e){db.close();throw e;}};
   const current=registerAutomatic(ctx,config,withStore,isImportCommand);
@@ -103,12 +103,16 @@ export function apply(ctx,config={}){
   const manualImport=(s,run)=>{if(config.conversationArchive===false||!consoleScope.directory.validManual(s))return {status:'disabled'};
     const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);
     try{return run(db);}finally{db.close();}};
+  // Only the owner directory dispatcher supplies a canonical workspace + unique IDs.
+  const isolate=(cwd,ids,enabled)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
+    const id=ids[0],c=context(ctx,{agent:{id}},{id,header:{id,cwd}});fs.mkdirSync(c.dir,{recursive:true,mode:0o700});
+    const db=new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{globalIsolation:config.sessionIsolation===true});try{return db.setSessionIsolation(ids,enabled,{global:config.sessionIsolation===true});}finally{db.close();}};
   const referencePage=(cwd,id,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
     // The owner dispatcher resolves both keys from the fresh host directory; do not reopen the source.
     const c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],nextPage:null};const db=openStore(c);
     try{return db.archiveReferences({sid:id,page});}finally{db.close();}};
   // No tool registration or headless fallback: management is reachable only via the optional owner UI transport.
-  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,manualImport,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
+  ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,isolate,manualImport,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
   if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>ctx.get('profileContext')?.name,rank,config.sessionIsolation===true);

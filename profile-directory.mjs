@@ -26,7 +26,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  async function groups(){const m=new Map();for(const row of await rows()){const workspaceId=hash([owner,row.cwd]);if(!m.has(workspaceId))m.set(workspaceId,{workspaceId,cwd:row.cwd,sessions:[]});m.get(workspaceId).sessions.push(row);}return m;}
  // This catalogue is metadata for the two owner management pages only. Never feed
  // its rows into catalog(), select(), model tools, or a restoration/open API.
- const candidates=new WeakMap(),tickets=new Map(),manualSessions=new WeakMap(),reviewSources=new WeakMap();
+ const candidates=new WeakMap(),tickets=new Map(),manualSessions=new WeakMap();
  const lineage=h=>hash([h.origin,h.parentSession,h.isSeeded,h.delegationDepth]);
  async function managementGroups({verify=false,sessionIds=[]}={}){
   const selected=verify?new Set(sessionIds):null;
@@ -51,7 +51,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
    else {const r=permits.get(id);try{if(match(h,r))owned={id,cwd:r.cwd,loaded:false,revision:snap.revision};else reason='profile_unverified';}catch{reason='workspace_unavailable';}}
    if(owned)cwd=owned.cwd;const g=bucket(cwd);if(!g)return;
    const r=permits.get(id);const row={...owned,id,cwd,title:verify?null:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
-   const derived=reason==='derived_session',ref=refs[0];if(verify&&refs.length<=1)reviewSources.set(row,{identity:p?.identity,revision:ref?.revision,header:hash([h.id,h.createdAt,h.cwd,lineage(h)]),live:loaded?s:null,seq:loaded?s.seq:null});
+   const derived=reason==='derived_session',ref=refs[0];
    if((derived||reason==='profile_unverified')&&!r&&refs.length===1&&ref.formatStatus==='current'&&ref.revision&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&lineage(ref.header)===lineage(h))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref.revision,identity:p.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
    if(!g.seen)g.seen=new Set();if(!g.seen.has(id)){g.seen.add(id);g.sessions.push(row);}
   }
@@ -64,6 +64,22 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   if(!same()||p?.identity!==persist()?.identity)throw Error('stale index');
   for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(selected&&!selected.has(id)||typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
   for(const g of m.values()){delete g.seen;g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return m;
+ }
+ // Owner-only namespace management. Rows here are keys for local plugin state, not session grants.
+ async function isolationGroups({sessionIds}={}){
+  if(!same())throw Error('profile changed');const p=persist(),identity=p?.identity,selected=sessionIds?new Set(sessionIds):null;
+  const snaps=identity?await p.list({signal:AbortSignal.timeout(10000)}):[];
+  const registry=ctx.get('workspaceRegistry');const entities=registry?await registry.list():[];
+  if(!same()||persist()?.identity!==identity)throw Error('stale index');
+  const groups=new Map(),locations=new Map(),invalid=new Set(),seenLogs=new Set(),paths=new Map(),headers=new Map();
+  const validId=id=>typeof id==='string'&&id.trim()&&id.isWellFormed()&&id.length<=512;
+  function bucket(raw){if(paths.has(raw))return paths.get(raw);let g=null;try{if(typeof raw==='string'&&path.isAbsolute(raw)&&raw.isWellFormed()){const cwd=rc(raw),workspaceId=hash([owner,cwd]);if(!groups.has(workspaceId))groups.set(workspaceId,{cwd,workspaceId,sessions:[],byId:new Map()});g=groups.get(workspaceId);}}catch{/* An unavailable workspace cannot identify a local store. */}paths.set(raw,g);return g;}
+  function add(raw,id,h=null,loaded=false){if(!validId(id)||selected&&!selected.has(id))return;const g=bucket(raw);if(!g){invalid.add(id);return;}if(locations.has(id)&&locations.get(id)!==g)invalid.add(id);locations.set(id,g);
+   let row=g.byId.get(id);if(!row){row={id,title:null,loaded:false,actionable:true,reason:null};g.byId.set(id,row);g.sessions.push(row);}row.loaded||=loaded;if(h&&!selected)row.title??=nativeTitle(h,null);}
+  for(const snap of snaps){const h=snap?.header;if(!h)continue;if(seenLogs.has(h.id))invalid.add(h.id);seenLogs.add(h.id);headers.set(h.id,h);add(h.cwd,h.id,h);}
+  for(const s of service.list()){const h=s?.header;if(!h||h.id!==s.id||service.get(s.id)!==s){invalid.add(s?.id);invalid.add(h?.id);continue;}if(headers.has(s.id)&&headers.get(s.id).createdAt!==h.createdAt)invalid.add(s.id);add(h.cwd,s.id,h,true);}
+  for(const entity of entities){const g=bucket(entity?.path);if(g)g.displayName=title(entity.title);if(Array.isArray(entity?.sessionIds))for(const id of entity.sessionIds)add(entity.path,id);}
+  for(const g of groups.values()){delete g.byId;for(const r of g.sessions)if(invalid.has(r.id)){r.actionable=false;r.reason='ambiguous_session';}g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return groups;
  }
  // Resolve presentation metadata only for an already authorized, paginated query row.
  async function workspaceTitle(cwd){
@@ -95,4 +111,4 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  async function resolve(row,{forImport=false,abort}={}){if(row.loaded)return loaded(row.id)===row.s&&rc(row.s.header.cwd)===row.cwd?row.s:null;const p=persist(),r=receipts.get(row.id),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(60000)]):AbortSignal.timeout(forImport?60000:15000),current=()=>same()&&persist()?.identity===p?.identity&&!service.get(row.id);if(!r||!p?.identity||r.cwd!==row.cwd||!current())return null;const snap=await p.stat(row.id,{signal});if(!current()||snap?.revision!==row.revision||snap.formatStatus!=='current'||!match(snap.header,r))return null;
  const h=await p.open(row.id,'read',{signal});let events=[];try{if(!current()||h.id!==row.id||h.access!=='read'||h.inheritedEventCount!==0||!match(h.header,r))return null;if(forImport){events=await selectedPages(h,0,signal,current);if(!events)return null;}else for(;;){const page=await h.read(events.length,128,{signal});if(!current()||!Array.isArray(page.events)||page.events.length>128||events.length+page.events.length>250000)return null;for(const e of page.events){if(e?.seq!==events.length)return null;events.push(e);}if(page.events.length<128)break;}}finally{await h.close();}
  const s={id:row.id,header:snap.header,inheritedEventCount:0,seq:events.length,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=0&&n<events.length,eventAt:n=>events[n]};auth.set(s,{rev:row.revision,identity:p.identity,cwd:r.cwd});return await recheck(s)?s:null;}
- return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,workspaceTitle,reviewSource:row=>reviewSources.get(row),issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,owns:s=>auth.has(s)&&valid(s)}};}
+ return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,isolationGroups,workspaceTitle,issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,owns:s=>auth.has(s)&&valid(s)}};}
