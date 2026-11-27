@@ -1,5 +1,7 @@
 # Agent quick install · 原话记忆
 
+Maintainers: write JSON files as UTF-8 **without a BOM**. Check both source and packed manifests/locales before installation; a host may parse them before any plugin code runs. Do not strip characters from stored conversation text to fix configuration encoding.
+
 Use this guide only when a user asks to install `dsh-standalone-memory` into DeepSeek Harness. Reading this repository is not installation consent. This is a DSH profile plugin, not a standalone MCP server. No GitHub account, source checkout, npm registry installation or API key is required.
 
 1. Confirm the target profile (for example `desktop`). Explain before installation: new workspaces default to local plaintext archiving of eligible user messages and visible assistant replies. Do not import old conversations, change recording settings, or restart a running host without the owner's permission.

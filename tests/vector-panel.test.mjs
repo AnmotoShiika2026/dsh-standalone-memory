@@ -27,7 +27,7 @@ test('general and model tabs mount separate controls and opening either page onl
   }
 });
 const chineseModel='bpemb/zh-wiki-10k-50d';
-function directPanel({installed=false,install,request}) {
+function directPanel({installed=false,install,request,vectorConfig=''}) {
   const source=readFileSync(new URL('../client.js',import.meta.url),'utf8');
   const slots=[],effects=[],cleanups=[];let cursor=0,render;
   const react={
@@ -37,12 +37,18 @@ function directPanel({installed=false,install,request}) {
     useEffect(fn,deps){const i=cursor++;if(!slots[i]||deps.some((v,n)=>v!==slots[i][n])){slots[i]=deps;effects.push(fn);}}
   };
   vm.runInNewContext(source.replace('  function Settings({ request,invoke,modelsOnly }) {','  expose(VectorSettings);\n  function Settings({ request,invoke,modelsOnly }) {'),{window:{__ModuleLoader__:{load:({factory})=>factory(()=>react)}},expose:fn=>render=fn});
-  const saved={revision:7,writable:true,vectorConfig:''};
+  const saved={revision:7,writable:true,vectorConfig};
   const props={saved,reload:async()=>{},onActivated:()=>{},request,invoke:async action=>action.op==='vectorModels'?{models:[{model:chineseModel,installed}]}:install(action)};
   function flat(node){return node&&typeof node==='object'?[node,...node.children.flatMap(flat)]:[];}
   function controls(){cursor=0;const nodes=flat(render(props));for(const fn of effects.splice(0)){const cleanup=fn();if(cleanup)cleanups.push(cleanup);}return nodes;}
   return {async open(){controls().find(n=>n.type==='select').props.onChange({target:{value:'local'}});controls();await new Promise(resolve=>setImmediate(resolve));},controls,unmount(){cleanups.forEach(cleanup=>cleanup());},button(){return controls().find(n=>n.type==='button'&&n.children.includes(installed?'启用此模型':'下载并启用'));}};
 }
+test('settings panel reads a single initial BOM without accepting a double one',()=>{
+  for(const [prefix,expected] of [['\uFEFF','ollama'],['\uFEFF\uFEFF','invalid']]){
+    const panel=directPanel({vectorConfig:prefix+JSON.stringify({provider:'ollama',model:'bge-m3'}),request:assert.fail,install:assert.fail});
+    panel.controls();assert.equal(panel.controls().find(n=>n.type==='select').props.value,expected);
+  }
+});
 test('direct activation installs once before a revision-checked save; installed models skip download',async()=>{
   for(const installed of [false,true]){
     let installs=0,writes=0;const value=JSON.stringify({provider:'local',model:chineseModel});

@@ -45,14 +45,14 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
    else if(!loaded&&(snap.formatStatus!=='current'||!snap.revision)||loaded&&refs[0]?.formatStatus&&refs[0].formatStatus!=='current')reason='unsupported_session';
    else if(loaded&&verify){
     // In background verification a globally restored object is not profile evidence.
-    try{const r=permits.get(id);if(!match(h,r))reason='profile_unverified';else if(service.get(id)!==s)reason='ambiguous_session';else owned={id,cwd:r.cwd,loaded:true};}catch{reason='workspace_unavailable';}
+    try{const r=permits.get(id);if(!match(h,r))reason='profile_unverified';else if(service.get(id)!==s)reason='ambiguous_session';else owned={id,cwd:r.cwd,loaded:true,s};}catch{reason='workspace_unavailable';}
    }
    else if(loaded){owned=liveRow(s);if(!owned)reason='workspace_unavailable';}
    else {const r=permits.get(id);try{if(match(h,r))owned={id,cwd:r.cwd,loaded:false,revision:snap.revision};else reason='profile_unverified';}catch{reason='workspace_unavailable';}}
    if(owned)cwd=owned.cwd;const g=bucket(cwd);if(!g)return;
    const r=permits.get(id);const row={...owned,id,cwd,title:verify?null:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
    const derived=reason==='derived_session',ref=refs[0];
-   if((derived||!loaded&&reason==='profile_unverified')&&!r&&refs.length===1&&ref.formatStatus==='current'&&ref.revision&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&lineage(ref.header)===lineage(h))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref.revision,identity:p.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
+   if((derived||reason==='profile_unverified')&&!r&&refs.length===1&&ref.formatStatus==='current'&&ref.revision&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&lineage(ref.header)===lineage(h))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref.revision,identity:p.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
    if(!g.seen)g.seen=new Set();if(!g.seen.has(id)){g.seen.add(id);g.sessions.push(row);}
   }
   for(const snap of snaps){const id=snap?.header?.id;if(!byId.has(id))byId.set(id,[]);byId.get(id).push(snap);}
@@ -60,7 +60,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   for(const snap of snaps){if(!liveIds.has(snap?.header?.id)||byId.get(snap.header.id).length>1||service.get(snap.header.id)?.header.cwd!==snap.header.cwd)add({header:snap?.header,loaded:false,snap});}
   // WorkspaceRegistry supplies registered workspaces (including zero sessions)
   // and native membership hints. A registry-only session id is not a grant.
-  const registry=ctx.get('workspaceRegistry'),entities=await registry?.list()??[];
+  let entities=[];try{const hints=await ctx.get('workspaceRegistry')?.list();if(Array.isArray(hints))entities=hints;}catch{/* Registry supplies optional display hints, not scope evidence. */}
   if(!same()||p?.identity!==persist()?.identity)throw Error('stale index');
   for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(selected&&!selected.has(id)||typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
   for(const g of m.values()){delete g.seen;g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return m;

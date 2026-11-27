@@ -23,7 +23,7 @@ export function catalogCache(ctx){
  return {read(){try{
   if(!valid())return [];const f=file(),st=fs.lstatSync(f);if(!st.isFile()||st.nlink!==1||st.size>LIMIT) return [];
   const fd=fs.openSync(f,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let bytes;try{const actual=fs.fstatSync(fd);if(!actual.isFile()||actual.size>LIMIT||actual.nlink!==1||actual.ino!==st.ino||actual.dev!==st.dev)return [];bytes=Buffer.alloc(actual.size);if(fs.readSync(fd,bytes,0,bytes.length,0)!==bytes.length)return [];}finally{fs.closeSync(fd);}
-  const d=JSON.parse(bytes.toString('utf8')),age=Date.now()-d.at;
+  const d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),age=Date.now()-d.at;
   return valid()&&d.version===1&&d.profile===token()&&Number.isSafeInteger(d.at)&&age>=0&&age<TTL?project(d.groups,false):[];
  }catch{return []; }},record(groups){let tmp;try{
   if(!valid()||!(groups instanceof Map)||groups.size>1024)return;

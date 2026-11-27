@@ -11,6 +11,6 @@ export function readStartupConfig(settings, entry = {}) {
   return Object.defineProperty(out,'vector',{get(){
     const raw=typeof entry.vectorConfig?.get==='function'?entry.vectorConfig.get():entry.vectorConfig;
     if(raw===undefined||raw==='')return {provider:'none'};
-    try{if(typeof raw!=='string'||raw.length>2048)throw Error();return validateEmbeddingConfig(JSON.parse(raw));}catch{throw Error('invalid_vector_config');}
+    try{if(typeof raw!=='string'||raw.length>2048)throw Error();return validateEmbeddingConfig(JSON.parse(raw.replace(/^\uFEFF/u,'')));}catch{throw Error('invalid_vector_config');}
   }});
 }

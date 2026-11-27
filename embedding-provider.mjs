@@ -28,7 +28,7 @@ async function readJson(res,signal){
   const reader=res.body.getReader(),chunks=[];let n=0;
   try{for(;;){signal.throwIfAborted();const {value,done}=await reader.read();if(done)break;n+=value.byteLength;if(n>maxResponse){void reader.cancel().catch(()=>{});throw Error();}chunks.push(value);}}
   finally{reader.releaseLock();}
-  return JSON.parse(Buffer.concat(chunks,n).toString('utf8'));
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,n)));
 }
 function ordered(data,count){
   if(!Array.isArray(data?.data)||data.data.length!==count)throw Error();

@@ -18,7 +18,7 @@ export function createOllama(request=loopback){
   if(!res.ok||res.redirected||!res.body||Number(res.headers.get('content-length'))>cap){void res.body?.cancel().catch(()=>{});fail();}
   const reader=res.body.getReader(),chunks=[];let bytes=0;
   try{for(;;){signal.throwIfAborted();const {done,value}=await reader.read();if(done)break;if((bytes+=value.length)>cap){void reader.cancel().catch(()=>{});fail();}chunks.push(value);}signal.throwIfAborted();}finally{reader.releaseLock();}
-  return JSON.parse(Buffer.concat(chunks,bytes).toString('utf8'));
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)));
  }
  async function tags(signal){const {models}=await json('/api/tags',null,signal,1024*1024);if(!Array.isArray(models)||models.length>2048)fail();return models;}
  async function localModel(name,signal){
