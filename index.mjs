@@ -100,9 +100,9 @@ export function apply(ctx,config={}){
   const current=registerAutomatic(ctx,config,withStore,isImportCommand);
   const getImportSince=profileImportPolicy(ctx.get('profileContext')?.name,config.conversationArchive!==false);
   // Narrow write-only adapter: a migration snapshot cannot use withStore or be selected for another operation.
-  const manualImport=s=>{if(config.conversationArchive===false||!consoleScope.directory.validManual(s))return {status:'disabled'};
+  const manualImport=(s,run)=>{if(config.conversationArchive===false||!consoleScope.directory.validManual(s))return {status:'disabled'};
     const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);
-    try{return importSelected(s,db,getImportSince);}finally{db.close();}};
+    try{return run(db);}finally{db.close();}};
   const referencePage=(cwd,id,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
     // The owner dispatcher resolves both keys from the fresh host directory; do not reopen the source.
     const c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],nextPage:null};const db=openStore(c);

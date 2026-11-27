@@ -600,6 +600,7 @@ class Store {
   });}
   resumeArchiveReplies(){return this.#tx(()=>this.#archive.resume());}
   archiveStatus(){return this.#archive.status();}
+  archiveReviewFence(sid){if(!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid))throw Error('Scope');const row=(sql,...args)=>this.#db.prepare(sql).get(...args)??null;return createHash('sha256').update(JSON.stringify([this.#project,this.#sid,this.archiveStatus(),row('SELECT seq FROM history_floor WHERE project=? AND sid=?',this.#project,sid),row('SELECT count(*) n,max(seq) last FROM history_denied WHERE project=? AND sid=?',this.#project,sid),row('SELECT cut,following FROM archive_reply_fence WHERE project=? AND sid=?',this.#workspace,sid),row('SELECT cut FROM import_reference_cut_v1 WHERE workspace=? AND sid=?',this.#workspace,sid)])).digest('hex');}
   setArchiveEnabled(on){return this.#tx(()=>this.#archive.set(on));}
   archiveImportTurns({epoch,sid,turns,since=0}){return this.#tx(()=>{
     const st=this.archiveStatus();if(!st.enabled||st.epoch!==epoch||!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid)||!Array.isArray(turns))throw Error('Archive import authorization changed.');

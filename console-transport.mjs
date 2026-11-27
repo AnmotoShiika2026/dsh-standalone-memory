@@ -17,7 +17,7 @@ export function registerConsoleTransport(ctx, dispatch) {
           input.op.length > 32 || Object.keys(input).some(k=>!keys.has(k)) ||
           (Object.hasOwn(input,'args') && !plain(input.args)) || Buffer.byteLength(JSON.stringify(input),'utf8') > 128*1024) return refused('invalid_request');
       // createConsole is responsible for per-operation schema and mutation confirmation.
-      return {ok:true,value:await dispatch(input, peer.signal ? AbortSignal.any([signal,peer.signal]) : signal)};
+      return {ok:true,value:await dispatch(input, peer.signal ? AbortSignal.any([signal,peer.signal]) : signal, peer)};
     } catch { return refused('unavailable'); }
   });
 }
