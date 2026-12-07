@@ -69,19 +69,24 @@ class ArchiveStore {
     // conflicting second final is never an opportunity to expand the archive.
     if(!this.db.prepare("SELECT 1 FROM archive WHERE project=? AND sid=? AND userSeq=? AND role='assistant'").get(this.p,sid,u.seq))n+=insert(a,'assistant');return n;
   }
-  importTurn(t){return this.turn(t,importable);}
   retractReferences(sid,cut){this.db.prepare('INSERT INTO import_reference_cut_v1 VALUES(?,?,?) ON CONFLICT(workspace,sid) DO UPDATE SET cut=max(cut,excluded.cut)').run(this.workspace,sid,cut);
     this.db.prepare('DELETE FROM import_reference_v1 WHERE (project=? OR project IN (SELECT scope FROM session_domains WHERE workspace=?)) AND sid=? AND userSeq<=?').run(this.workspace,this.workspace,sid,cut);}
   putReference(sid,r){
     if(this.db.prepare('SELECT 1 FROM import_reference_cut_v1 WHERE workspace=? AND sid=? AND cut>=?').get(this.workspace,sid,r.userSeq))return 0;
     const st=this.status();if(!st.enabled||!validSid(sid)||!pos(r.seq)||!pos(r.userSeq)||r.seq<r.userSeq||!pos(r.ts)||!pos(r.userTs)||r.userTs<=st.since||r.ts<r.userTs||r.ts>Date.now()||!importable(r.text))return 0;
-    const answer=r.role==='assistant';if(answer?r.kind!=='visible-assistant-text':r.role!=='user'||!['derived-own-user-text','visible-user-text'].includes(r.kind)||r.seq!==r.userSeq)return 0;
+    const answer=r.role==='assistant';if(answer?!['visible-assistant-text','selected-file-assistant-text'].includes(r.kind):r.role!=='user'||!['derived-own-user-text','visible-user-text','selected-file-user-text'].includes(r.kind)||r.seq!==r.userSeq)return 0;
     if(answer&&(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=?').get(this.workspace,sid)))return 0;
     return this.db.prepare('INSERT OR IGNORE INTO import_reference_v1(project,sid,seq,userSeq,role,kind,text) VALUES(?,?,?,?,?,?,?)').run(this.p,sid,r.seq,r.userSeq,r.role,r.kind,r.text).changes;
   }
   references({sid,page=1}){if(!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid reference page');
     const rows=this.db.prepare(`SELECT seq,userSeq,role,kind,text FROM import_reference_v1 a WHERE project=? AND sid=? AND ${visible} ORDER BY seq LIMIT 4 OFFSET ?`).all(this.p,sid,(page-1)*3);
-    return {page,nextPage:rows.length>3?page+1:null,items:rows.slice(0,3).map(({seq,userSeq,role,kind,text})=>({classification:'reference',role,text,source:{kind,sessionId:sid,seq,sourceEventSeqs:userSeq===seq?[seq]:[userSeq,seq]}}))};}
+    return {page,nextPage:rows.length>3?page+1:null,items:rows.slice(0,3).map(({seq,userSeq,role,kind,text})=>({classification:'reference',provenance:'post_import',role,text,source:{kind,sessionId:sid,seq,sourceEventSeqs:userSeq===seq?[seq]:[userSeq,seq]}}))};}
+  fileReferences({sid,page=1},list=false){
+    if(sid!==undefined&&!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid file reference page');
+    const fields=list?'sid,count(*) AS count':'sid,seq,userSeq,role,kind,text',args=sid===undefined?[this.p]:[this.p,sid];
+    const rows=this.db.prepare(`SELECT ${fields} FROM import_reference_v1 a WHERE project=? ${sid===undefined?'':'AND sid=?'} AND kind IN ('selected-file-user-text','selected-file-assistant-text') AND ${visible} ${list?'GROUP BY sid ORDER BY sid':'ORDER BY sid,seq'} LIMIT 4 OFFSET ?`).all(...args,(page-1)*3);
+    return {page,nextPage:rows.length>3?page+1:null,items:rows.slice(0,3).map(r=>list?{sid:r.sid,count:r.count}:{classification:'reference',provenance:'post_import',role:r.role,text:r.text,source:{kind:r.kind,sessionId:r.sid,seq:r.seq,sourceEventSeqs:r.seq===r.userSeq?[r.seq]:[r.userSeq,r.seq]}})};
+  }
   list({from,to,role,page=1,excludeCurrent}){if(!validDate(from)||!validDate(to)||from>to||!pos(page)||page<1||page>10000000||role!==undefined&&!['user','assistant'].includes(role))throw TypeError('Invalid archive range, role or page');
     const rows=this.db.prepare(`SELECT id,sid,seq,day,ts,role FROM archive a WHERE project=? AND day BETWEEN ? AND ? ${role?'AND role=?':''} ${excludeCurrent?'AND NOT (sid=? AND seq=?)':''} AND ${visible} ORDER BY day,ts,id LIMIT 4 OFFSET ?`).all(this.p,from,to,...role?[role]:[],...excludeCurrent?[excludeCurrent.sid,excludeCurrent.seq]:[],(page-1)*3);
     return {items:rows.slice(0,3).map(({sid,seq,...r})=>({...r,source:{sessionId:sid,seq}})),page,nextPage:rows.length>3?page+1:null};}

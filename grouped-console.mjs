@@ -40,9 +40,9 @@ export async function groupedRequest(op,request,a,{directory,use,manualImport,is
     const run=db=>importSelected(s,db,getSince);
     return manualMode?manualImport(s,run):use(s,true,run);
    };
-   let r;try{r=await one();}catch(e){r={status:e instanceof ImportReadLimit?'limit':signal?.aborted?'stale_session':e?.name==='TimeoutError'?'timeout':'unavailable'};}items.push({id,status:r.status,inserted:r.inserted??0,referenceCount:r.referenceCount??0,skippedCount:r.skippedCount??0,inheritedCount:r.inheritedCount??0,inheritedOnly:r.inheritedOnly===true});
+   let r;try{r=await one();}catch(e){r={status:e instanceof ImportReadLimit?'limit':signal?.aborted?'stale_session':e?.name==='TimeoutError'?'timeout':'unavailable'};}items.push({id,status:r.status,destination:'imported_references',inserted:r.inserted??0,referenceCount:r.referenceCount??0,skippedCount:r.skippedCount??0,inheritedCount:r.inheritedCount??0,inheritedOnly:r.inheritedOnly===true});
   }
-  const sum=k=>items.reduce((n,r)=>n+r[k],0);return ok({items,inserted:sum('inserted'),referenceCount:sum('referenceCount'),skippedCount:sum('skippedCount'),inheritedCount:sum('inheritedCount')});
+  const sum=k=>items.reduce((n,r)=>n+r[k],0);return ok({items,destination:'imported_references',inserted:sum('inserted'),referenceCount:sum('referenceCount'),skippedCount:sum('skippedCount'),inheritedCount:sum('inheritedCount')});
  }
  if(rows.some(r=>r?.actionable!==true))return fail('session_unavailable');
  if(signal?.aborted)return fail('stale_session');

@@ -1,6 +1,6 @@
 {
   "name": "dsh-standalone-memory",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "license": "Apache-2.0",
   "description": "Project-scoped offline memory with source-checked quotations for DeepSeek Harness",
   "type": "module",
@@ -33,6 +33,7 @@
     "catalog-cache.mjs",
     "grouped-console.mjs",
     "profile-directory.mjs",
+    "moved-native.mjs",
     "session-isolation.cjs",
     "console-transport.mjs",
     "import-policy.mjs",

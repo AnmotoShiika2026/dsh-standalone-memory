@@ -7,6 +7,11 @@
 !/ollama-provider.mjs
 !/local-model.mjs
 !/tests/
+!/moved-native.mjs
+!/tests/import-file-pages.test.mjs
+!/tests/selected-file-console.test.mjs
+!/tests/moved-native.test.mjs
+!/tests/moved-session-reference.test.mjs
 !/tests/import-reference-console.test.mjs
 !/tests/import-reference.test.mjs
 !/tests/derived-owner-import.test.mjs

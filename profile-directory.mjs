@@ -52,7 +52,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
    if(owned)cwd=owned.cwd;const g=bucket(cwd);if(!g)return;
    const r=permits.get(id);const row={...owned,id,cwd,title:verify?null:owned?.title??nativeTitle(h,owned&&r&&r.born===h.createdAt&&r.cwd===cwd?r.title:null),loaded,actionable:!reason,reason};
    const derived=reason==='derived_session',ref=refs[0];
-   if((derived||reason==='profile_unverified')&&!r&&refs.length===1&&ref.formatStatus==='current'&&ref.revision&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&lineage(ref.header)===lineage(h))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref.revision,identity:p.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
+   if((derived||reason==='profile_unverified')&&(refs.length===1&&ref.formatStatus==='current'&&ref.revision||loaded&&!refs.length)&&Number.isSafeInteger(h.createdAt)&&h.createdAt>=0){try{if(rc(cwd)===cwd&&(!ref||lineage(ref.header)===lineage(h)))candidates.set(row,{id,cwd,born:h.createdAt,revision:ref?.revision,identity:p?.identity,workspaceId:g.workspaceId,derived,lineage:lineage(h),live:loaded?s:null,seq:loaded?s.seq:null});}catch{/* unavailable workspace */}}
    if(!g.seen)g.seen=new Set();if(!g.seen.has(id)){g.seen.add(id);g.sessions.push(row);}
   }
   for(const snap of snaps){const id=snap?.header?.id;if(!byId.has(id))byId.set(id,[]);byId.get(id).push(snap);}
@@ -65,6 +65,9 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(selected&&!selected.has(id)||typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
   for(const g of m.values()){delete g.seen;g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return m;
  }
+ // File upload writes only to a fresh host-declared target. Never use an uploaded cwd or list session logs here.
+ async function fileTargets(){if(!same())throw Error('profile changed');const groups=new Map();function add(raw,name){try{if(typeof raw!=='string'||!path.isAbsolute(raw))return;const cwd=rc(raw),workspaceId=hash([owner,cwd]);groups.set(workspaceId,{workspaceId,cwd,displayName:title(name)??path.basename(cwd)??cwd});}catch{/* Path no longer exists. */}}
+  const entities=await ctx.get('workspaceRegistry')?.list();if(!same())throw Error('profile changed');for(const s of service.list())if(s?.id===s?.header?.id&&service.get(s.id)===s)add(s.header.cwd);for(const e of entities??[])add(e?.path,e?.title);return groups;}
  // Owner-only namespace management. Rows here are keys for local plugin state, not session grants.
  async function isolationGroups({sessionIds}={}){
   if(!same())throw Error('profile changed');const p=persist(),identity=p?.identity,selected=sessionIds?new Set(sessionIds):null;
@@ -90,25 +93,29 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   return entity?.path===cwd?title(entity.title):null;
  }
  // A short-lived one-shot ticket authorizes only an owner-confirmed import, never select()/owns().
- const manualCurrent=c=>!!c&&same()&&persist()?.identity===c.identity&&(service.get(c.id)??null)===c.live&&(!c.live||c.live.seq===c.seq&&lineage(c.live.header)===c.lineage)&&!receipts.get(c.id)&&rc(c.cwd)===c.cwd;
+ const manualCurrent=c=>!!c&&same()&&persist()?.identity===c.identity&&(service.get(c.id)??null)===c.live&&(!c.live||c.live.seq===c.seq&&manualHeader(c.live.header,c))&&rc(c.cwd)===c.cwd;
  function issueManual(row){const c=candidates.get(row);if(!manualCurrent(c))return;while(tickets.size>=256)tickets.delete(tickets.keys().next().value);const token=randomBytes(32).toString('hex');tickets.set(token,{...c,expires:Date.now()+300000});return token;}
  const manualHeader=(h,c)=>h?.id===c.id&&h.createdAt===c.born&&h.cwd===c.cwd&&lineage(h)===c.lineage&&(c.derived||match(h,c));
  const validManual=s=>manualCurrent(manualSessions.get(s));
- async function recheckManual(s){const c=manualSessions.get(s);if(!manualCurrent(c))return false;const snap=await persist().stat(c.id,{signal:AbortSignal.timeout(5000)});return manualCurrent(c)&&snap?.formatStatus==='current'&&snap.revision===c.revision&&manualHeader(snap.header,c);}
+ async function recheckManual(s){const c=manualSessions.get(s);if(!manualCurrent(c))return false;if(c.live&&!c.revision)return true;const snap=await persist().stat(c.id,{signal:AbortSignal.timeout(5000)});return manualCurrent(c)&&snap?.formatStatus==='current'&&snap.revision===c.revision&&manualHeader(snap.header,c);}
  async function resolveManual(row,token,abort){const c=tickets.get(token),now=candidates.get(row);tickets.delete(token);
   if(!now||!c||Date.now()>=c.expires||!manualCurrent(c)||['id','cwd','born','workspaceId','revision','identity','lineage','derived','live','seq'].some(k=>now[k]!==c[k]))return null;
-  const p=persist(),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(60000)]):AbortSignal.timeout(60000),snap=await p.stat(c.id,{signal});
+  const p=persist(),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(60000)]):AbortSignal.timeout(60000);
+  if(c.live&&!c.revision){const src=c.live,first=src.inheritedEventCount;if(!Number.isSafeInteger(first)||first<0||!Number.isSafeInteger(c.seq)||c.seq<first||!c.derived&&first!==0)return null;if(c.seq-first>MAX_IMPORT_EVENTS)throw new ImportReadLimit();
+   const handle={read:(start,n)=>{const events=[];for(let i=start;i<Math.min(c.seq,start+n);i++){if(!src.isOwnSeq(i))return {};events.push(src.eventAt(i));}return {events};}};
+   const events=await selectedPages(handle,first,signal,()=>manualCurrent(c));if(!events)return null;const s={id:c.id,referenceOnly:true,header:{...src.header},seq:c.seq,inheritedEventCount:first,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=first&&n<c.seq,eventAt:n=>events[n-first]};manualSessions.set(s,c);return validManual(s)?s:null;}
+  const snap=await p.stat(c.id,{signal});
   if(signal.aborted||!manualCurrent(c)||snap?.formatStatus!=='current'||snap.revision!==c.revision||!manualHeader(snap.header,c))return null;
   const h=await p.open(c.id,'read',{signal});let first,events;try{first=h.inheritedEventCount;if(signal.aborted||!manualCurrent(c)||h.id!==c.id||h.access!=='read'||!Number.isSafeInteger(first)||first<0||first>Number.MAX_SAFE_INTEGER-MAX_IMPORT_EVENTS||!c.derived&&first!==0||c.live&&first!==c.live.inheritedEventCount||!manualHeader(h.header,c))return null;
    // Never read or expose the inherited prefix: its source may be in a different privacy domain.
    events=await selectedPages(h,first,signal,()=>manualCurrent(c));if(!events)return null;
   }finally{await h.close();}
   const seq=first+events.length;if(c.live&&seq!==c.seq)return null;
-  const s={id:c.id,header:snap.header,inheritedEventCount:first,seq,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=first&&n<seq,eventAt:n=>Number.isSafeInteger(n)&&n>=first&&n<seq?events[n-first]:undefined};manualSessions.set(s,c);return !signal.aborted&&await recheckManual(s)?s:null;
+  const s={id:c.id,referenceOnly:true,header:snap.header,inheritedEventCount:first,seq,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=first&&n<seq,eventAt:n=>Number.isSafeInteger(n)&&n>=first&&n<seq?events[n-first]:undefined};manualSessions.set(s,c);return !signal.aborted&&await recheckManual(s)?s:null;
  }
  const valid=s=>{const c=auth.get(s);if(!c)return loaded(s?.id)===s;const r=receipts.get(s.id);return same()&&persist()?.identity===c.identity&&!service.get(s.id)&&match(s.header,r)&&r.cwd===c.cwd;};
  const recheck=async s=>{if(!valid(s))return false;const c=auth.get(s);if(!c)return true;const snap=await persist().stat(s.id,{signal:AbortSignal.timeout(5000)});return snap?.revision===c.rev&&snap.formatStatus==='current'&&valid(s)&&match(snap.header,receipts.get(s.id));};
  async function resolve(row,{forImport=false,abort}={}){if(row.loaded)return loaded(row.id)===row.s&&rc(row.s.header.cwd)===row.cwd?row.s:null;const p=persist(),r=receipts.get(row.id),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(60000)]):AbortSignal.timeout(forImport?60000:15000),current=()=>same()&&persist()?.identity===p?.identity&&!service.get(row.id);if(!r||!p?.identity||r.cwd!==row.cwd||!current())return null;const snap=await p.stat(row.id,{signal});if(!current()||snap?.revision!==row.revision||snap.formatStatus!=='current'||!match(snap.header,r))return null;
  const h=await p.open(row.id,'read',{signal});let events=[];try{if(!current()||h.id!==row.id||h.access!=='read'||h.inheritedEventCount!==0||!match(h.header,r))return null;if(forImport){events=await selectedPages(h,0,signal,current);if(!events)return null;}else for(;;){const page=await h.read(events.length,128,{signal});if(!current()||!Array.isArray(page.events)||page.events.length>128||events.length+page.events.length>250000)return null;for(const e of page.events){if(e?.seq!==events.length)return null;events.push(e);}if(page.events.length<128)break;}}finally{await h.close();}
  const s={id:row.id,header:snap.header,inheritedEventCount:0,seq:events.length,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=0&&n<events.length,eventAt:n=>events[n]};auth.set(s,{rev:row.revision,identity:p.identity,cwd:r.cwd});return await recheck(s)?s:null;}
- return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,isolationGroups,workspaceTitle,issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,owns:s=>auth.has(s)&&valid(s)}};}
+ return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,isolationGroups,fileTargets,workspaceTitle,issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,owns:s=>auth.has(s)&&valid(s)}};}

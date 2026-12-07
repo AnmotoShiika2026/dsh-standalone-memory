@@ -15,7 +15,7 @@ export function registerConsoleTransport(ctx, dispatch) {
           !signal || signal.aborted || peer.signal?.aborted) return refused('unavailable');
       if (method !== 'dispatch' || !plain(input) || !Object.hasOwn(input,'op') || typeof input.op !== 'string' ||
           input.op.length > 32 || Object.keys(input).some(k=>!keys.has(k)) ||
-          (Object.hasOwn(input,'args') && !plain(input.args)) || Buffer.byteLength(JSON.stringify(input),'utf8') > 128*1024) return refused('invalid_request');
+          (Object.hasOwn(input,'args') && !plain(input.args)) || Buffer.byteLength(JSON.stringify(input),'utf8') > (input.op==='importSelectedFile'?4*Math.ceil(8*1024*1024/3)+1024:128*1024)) return refused('invalid_request');
       // createConsole is responsible for per-operation schema and mutation confirmation.
       return {ok:true,value:await dispatch(input, peer.signal ? AbortSignal.any([signal,peer.signal]) : signal)};
     } catch { return refused('unavailable'); }

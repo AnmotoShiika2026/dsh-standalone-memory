@@ -602,16 +602,15 @@ class Store {
   resumeArchiveReplies(){return this.#tx(()=>this.#archive.resume());}
   archiveStatus(){return this.#archive.status();}
   setArchiveEnabled(on){return this.#tx(()=>this.#archive.set(on));}
-  archiveImportTurns({epoch,sid,turns,since=0}){return this.#tx(()=>{
-    const st=this.archiveStatus();if(!st.enabled||st.epoch!==epoch||!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid)||!Array.isArray(turns))throw Error('Archive import authorization changed.');
+  archiveImportSelected({epoch,sid,references,since=0}){return this.#tx(()=>{
+    const st=this.archiveStatus();if(!st.enabled||st.epoch!==epoch||!this.#validPosition(sid,0)||(this.#sid&&sid!==this.#sid)||!Array.isArray(references))throw Error('Archive import authorization changed.');
     if(!Number.isSafeInteger(since)||since<0)throw Error('Invalid import policy');
-    return turns.reduce((n,t)=>t.user?.ts>since&&this.#validPosition(sid,t.user.seq)&&!this.#behindFloor(sid,t.user.seq)?n+this.#archive.importTurn({epoch,sid,user:t.user,assistant:t.assistant&&!this.#behindFloor(sid,t.assistant.seq)?t.assistant:null}):n,0);
-  });}
-  archiveImportSelected({epoch,sid,turns,references,since}){return this.#tx(()=>{
-    const inserted=this.archiveImportTurns({epoch,sid,turns,since});let referenceCount=0;
+    let referenceCount=0;
     for(const r of references){if(r.userTs>since&&!this.#behindFloor(sid,r.userSeq)&&!this.#behindFloor(sid,r.seq))referenceCount+=this.#archive.putReference(sid,r);}
-    return {inserted,referenceCount,skippedCount:references.length-referenceCount+turns.reduce((n,t)=>n+1+Number(!!t.assistant),0)-inserted};
+    return {inserted:0,referenceCount,skippedCount:references.length-referenceCount};
   });}
+  fileReferenceSources({page=1}={}){return this.#archive.fileReferences({sid:this.#sid??undefined,page},true);}
+  fileReferencePage({sid,page=1}={}){if(this.#sid!==null&&sid!==undefined&&sid!==this.#sid)throw Error('Scope');return this.#archive.fileReferences({sid:this.#sid??sid,page});}
   archiveReferences(q){if(this.#sid!==null&&q?.sid!==this.#sid)throw Error('Scope');return this.#archive.references(q);}
   archiveList(q){return this.#archive.list(q);}
   

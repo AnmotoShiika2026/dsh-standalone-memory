@@ -17,9 +17,20 @@ export function createLoadedDirectory(ctx){return nativeDirectory(ctx,profileRec
 const noStatus={enabled:true,since:0,epoch:'default-daily',assistantGuarded:false};
 const status=(db,config)=>({...db?.archiveStatus()??noStatus,profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,isolated:config.sessionIsolation===true||db?.isolated===true});
 const date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
-export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,isolate,referencePage,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
+export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,fileImport,fileReferencePage,parseFile,isolate,referencePage,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
  try{if(!plain(request)||Object.keys(request).some(k=>!['op','sessionId','args','confirm'].includes(k)))return fail('invalid_request');const {op,sessionId,confirm,args:a={}}=request;
- if(op==='importReferences'){
+ if(['fileImportTargets','importSelectedFile','fileImportReferences'].includes(op)){
+   const listing=op==='fileImportTargets',writing=op==='importSelectedFile',page=a?.page??1;
+   if(sessionId!==undefined||!plain(a)||Object.keys(a).some(k=>!(listing?['page']:writing?['workspaceId','base64']:['workspaceId','page']).includes(k))||(!writing&&confirm!==undefined)||!Number.isSafeInteger(page)||page<1||page>1000000||!listing&&(typeof a.workspaceId!=='string'||!/^[0-9a-f]{64}$/.test(a.workspaceId)))return fail('invalid_request');
+   if(writing&&confirm!==true)return fail('confirmation_required');if(writing&&config.conversationArchive===false)return fail('disabled');
+   const targets=await directory.fileTargets();if(signal?.aborted)return fail('unavailable');if(listing){const all=[...targets.values()].sort((x,y)=>x.cwd.localeCompare(y.cwd));return ok({items:all.slice((page-1)*20,page*20),page,nextPage:all.length>page*20?page+1:null});}
+   const target=targets.get(a.workspaceId);if(!target)return fail('workspace_unavailable');if(!writing)return ok(fileReferencePage(target.cwd,page));
+   const b=a.base64,max=8*1024*1024;if(typeof b!=='string'||!b.length||b.length>4*Math.ceil(max/3)||b.length%4||/[^A-Za-z0-9+/=]/.test(b))return fail('invalid_request');const bytes=Buffer.from(b,'base64');if(!bytes.length||bytes.length>max||bytes.toString('base64')!==b)return fail('invalid_request');
+   const parse=parseFile??(await import('./moved-native.mjs')).parseSelectedNative;let data;try{data=parse(bytes);}catch{return fail('unsupported_file');}
+   const {header,events,inheritedEventCount}=data;if(!str(header?.id,512)||header.parentSession||header.origin||header.isSeeded||header.delegationDepth>0||inheritedEventCount!==0||!Array.isArray(events))return fail('unsupported_file');
+   if(signal?.aborted||config.conversationArchive===false)return fail('disabled');const source={id:header.id,header:{id:header.id,cwd:target.cwd},fileSource:true,referenceOnly:true,seq:events.length,inheritedEventCount:0,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=0&&n<events.length,eventAt:n=>events[n]};return ok(fileImport(source));
+  }
+  if(op==='importReferences'){
    if(Object.keys(request).length!==2||!plain(a)||Object.keys(a).length!==3||!str(a.sessionId,512)||typeof a.workspaceId!=='string'||!/^[a-f0-9]{64}$/.test(a.workspaceId)||!Number.isSafeInteger(a.page)||a.page<1||a.page>1000000)return fail('invalid_request');
    const group=(await directory.managementGroups()).get(a.workspaceId);
    if(signal?.aborted||!group||group.sessions.filter(s=>s.id===a.sessionId).length!==1)return fail('session_unavailable');
