@@ -26,7 +26,11 @@ export async function groupedRequest(op,request,a,{directory,use,manualImport,is
   const items=a.sessionIds.map(id=>isolated.has(id)?{id,actionable:true,reason:null,sessionIsolated:isolated.get(id)}:{id,actionable:false,reason:byId.get(id)?.reason??'session_unavailable',...(a.purpose==='import'&&config.conversationArchive!==false&&directory.issueManual?{manualImportToken:directory.issueManual(byId.get(id))}:{})});
   return ok({workspaceId:a.workspaceId,items,verified:ids.length,unverified:items.length-ids.length});
  }
- if(op==='workspaceSessions'){const p=pageOf(group.sessions,page),ids=p.items.filter(s=>!managing||s.actionable===true).map(s=>s.id),flags=ids.length?directory.flags(group.cwd,ids):[],values=new Map(ids.map((id,i)=>[id,!!flags[i]]));return ok({...p,workspaceId:a.workspaceId,items:p.items.map(({id,title,loaded,actionable,reason})=>({id,title,loaded,...(managing?{actionable,reason}:{}),...(values.has(id)?{sessionIsolated:values.get(id),globalIsolated,isolated:globalIsolated||values.get(id)}:{})}))});}
+ if(op==='workspaceSessions'){
+  const p=pageOf(group.sessions,page),ids=p.items.filter(s=>!managing||s.actionable===true).map(s=>s.id),flags=ids.length?directory.flags(group.cwd,ids):[],values=new Map(ids.map((id,i)=>[id,!!flags[i]]));
+  const showImported=a.purpose==='import',imported=showImported&&p.items.length?directory.imported?.(group.cwd,p.items.map(s=>s.id),globalIsolated):null;
+  return ok({...p,workspaceId:a.workspaceId,items:p.items.map(({id,title,loaded,actionable,reason},i)=>({id,title,loaded,...(managing?{actionable,reason}:{}),...(showImported?{imported:imported?.[i]===true}:{}),...(values.has(id)?{sessionIsolated:values.get(id),globalIsolated,isolated:globalIsolated||values.get(id)}:{})}))});
+ }
  const byId=new Map(group.sessions.map(s=>[s.id,s])),rows=a.sessionIds.map(id=>byId.get(id));const manual=id=>tokens&&Object.hasOwn(tokens,id);
  if(op==='importSessions'){
   const items=[];for(const [i,id] of a.sessionIds.entries()){

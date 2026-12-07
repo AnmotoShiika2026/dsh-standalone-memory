@@ -1,6 +1,8 @@
 // rc.5's JSONL index spans profiles. A log's presence, title, UUID or cwd alone is not a profile grant.
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {createHash,randomBytes} from 'node:crypto';import {DatabaseSync} from 'node:sqlite';
 import {projectSelectedEvent} from './import-host.mjs';
+import isolation from './session-isolation.cjs';
+import archive from './archive-store.cjs';
 const MAX_IMPORT_EVENTS=262144,MAX_IMPORT_UNITS=32*1024*1024,PAGE=128;
 export class ImportReadLimit extends Error{}
 // Count strings without serializing them or allocating another payload-sized copy. Charge
@@ -13,11 +15,44 @@ const absHome=()=>{const h=process.env.DSH_HOME||path.join(os.homedir(),'.dsh');
 const rc=s=>fs.realpathSync.native(s);
 export const rootSession=s=>!!s&&s.id===s.header?.id&&typeof s.id==='string'&&s.id.trim()&&s.id.length<=512&&!s.header.origin&&!s.header.parentSession&&!s.header.isSeeded&&!(s.header.delegationDepth>0)&&s.inheritedEventCount===0&&path.isAbsolute(s.header.cwd??'');
 // Observe a freshly born log, not session/created alone (also emitted on restoration).
-export function profileReceipts(ctx){const owner=ctx.get('profileContext')?.name,dir=absHome(),file=path.join(dir,'catalog-'+hash(owner)+'.sqlite');const same=()=>typeof owner==='string'&&!!owner.trim()&&ctx.get('profileContext')?.name===owner;
+export function profileReceipts(ctx){const profile=ctx.get('profileContext'),owner=profile?.name,profileDir=profile?.dir,dir=absHome(),file=path.join(dir,'catalog-'+hash(owner)+'.sqlite');const same=()=>typeof owner==='string'&&!!owner.trim()&&ctx.get('profileContext')?.name===owner;
  const dbCall=(write,fn)=>{if(!same()||!write&&!fs.existsSync(file))return; if(write)fs.mkdirSync(dir,{recursive:true,mode:0o700});const db=new DatabaseSync(file,{readOnly:!write});try{if(write)db.exec('PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,cwd TEXT NOT NULL,born INTEGER NOT NULL,title TEXT) STRICT');return fn(db);}finally{db.close();}};
+ // Only the fresh import-management page may query the workspace database.
+ // Persist no badge or receipt: forgetting the last reference clears it.
+ const imported=(cwd,ids,globalIsolated)=>{
+  const current=ctx.get('profileContext');if(!same()||current?.dir!==profileDir)throw Error('Profile changed');
+  try{if(rc(cwd)!==cwd)return [];}catch{return [];}
+  const file=path.join(dir,hash([owner,cwd])+'.sqlite');if(!fs.existsSync(file))return [];
+  const db=new DatabaseSync(file,{readOnly:true});try{
+   db.exec('PRAGMA busy_timeout=3000');
+   const hasTable=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+   if(!hasTable.get('import_reference_v1'))return [];
+   if(!ids.length)return [];
+   // Match the per-session log, including management-only rows; never union domains.
+   const scope=globalIsolated===true?'r.privateScope':hasTable.get('isolated_session_v1')
+    ?'CASE WHEN EXISTS(SELECT 1 FROM isolated_session_v1 i WHERE i.workspace=w.cwd AND i.sid=r.sid) THEN r.privateScope ELSE w.cwd END':'w.cwd';
+   const rows=db.prepare(`WITH workspace(cwd) AS (VALUES (?)), requested(sid,privateScope) AS (VALUES ${ids.map(()=>'(?,?)').join(',')})
+    SELECT r.sid FROM requested r CROSS JOIN workspace w WHERE EXISTS(SELECT 1 FROM import_reference_v1 a WHERE a.project=${scope} AND a.sid=r.sid AND ${archive.visible})`
+   ).all(cwd,...ids.flatMap(id=>[id,isolation.domain(cwd,id)]));
+   const found=new Set(rows.map(r=>r.sid));return ids.map(id=>found.has(id));
+  }finally{db.close();}
+ };
+ const referencePage=(cwd,id,page,globalIsolated)=>{
+   if(!same()||ctx.get('profileContext')?.dir!==profileDir||rc(cwd)!==cwd)throw Error('Reference scope changed');
+   const file=path.join(dir,hash([owner,cwd])+'.sqlite'),empty={items:[],page,nextPage:null};
+   if(!fs.existsSync(file))return empty;
+   const db=new DatabaseSync(file,{readOnly:true});try{
+    // Resolve the flag and read from that domain in one snapshot, with no migration.
+    db.exec('PRAGMA busy_timeout=3000; BEGIN');
+    const hasTable=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+    if(!hasTable.get('import_reference_v1'))return empty;
+    const scope=globalIsolated===true||hasTable.get('isolated_session_v1')&&isolation.selected(db,cwd,id)?isolation.domain(cwd,id):cwd;
+    return archive.ArchiveStore.readReferences(db,scope,{sid:id,page});
+   }finally{db.close();}
+ };
  const newborn=new WeakSet();ctx.on?.('session/created',s=>{if(same()&&rootSession(s)&&ctx.sessions.get(s.id)===s&&s.seq===0)newborn.add(s);});
  ctx.on?.('session/event',(s,e)=>{if(!same()||!rootSession(s)||ctx.sessions.get(s.id)!==s||!Number.isSafeInteger(s.header.createdAt)||e?.seq!==0&&e?.type!=='session/title'||!s.isOwnSeq(e.seq))return;try{const cwd=rc(s.header.cwd),born=s.header.createdAt;dbCall(true,db=>{if(e.seq===0&&newborn.delete(s))db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?,?,NULL)').run(s.id,cwd,born);if(e.type==='session/title')db.prepare('UPDATE receipts SET title=? WHERE id=? AND cwd=? AND born=?').run(title(e.data?.title),s.id,cwd,born);});}catch{/* Catalogue failure must not interrupt a conversation. */}});
- return {owner,same,all:()=>dbCall(false,db=>db.prepare('SELECT * FROM receipts').all())??[],get:id=>dbCall(false,db=>db.prepare('SELECT * FROM receipts WHERE id=?').get(id)),flags:(cwd,ids)=>{const file=path.join(dir,hash([owner,cwd])+'.sqlite');if(!same()||!fs.existsSync(file))return [];const db=new DatabaseSync(file,{readOnly:true});try{if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='isolated_session_v1'").get())return [];const q=db.prepare('SELECT 1 FROM isolated_session_v1 WHERE workspace=? AND sid=?');return ids.map(id=>!!q.get(cwd,id));}finally{db.close();}}};}
+ return {owner,same,imported,referencePage,all:()=>dbCall(false,db=>db.prepare('SELECT * FROM receipts').all())??[],get:id=>dbCall(false,db=>db.prepare('SELECT * FROM receipts WHERE id=?').get(id)),flags:(cwd,ids)=>{const file=path.join(dir,hash([owner,cwd])+'.sqlite');if(!same()||!fs.existsSync(file))return [];const db=new DatabaseSync(file,{readOnly:true});try{if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='isolated_session_v1'").get())return [];const q=db.prepare('SELECT 1 FROM isolated_session_v1 WHERE workspace=? AND sid=?');return ids.map(id=>!!q.get(cwd,id));}finally{db.close();}}};}
 export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,service=ctx.sessions,auth=new WeakMap();const loaded=id=>{if(!same())return null;const s=service.get(id);return rootSession(s)&&s.id===id&&ctx.sessions.get(id)===s?s:null;};
  const nativeTitle=(header,fallback)=>{try{const v=ctx.get('sessionProjectionCache')?.cachedSnapshot(header,['title'])?.values?.title;return title(v)??title(fallback);}catch{return title(fallback);}};
  const liveRow=s=>{try{if(loaded(s.id)!==s)return null;const cwd=rc(s.header.cwd),receipt=receipts.get(s.id);return {id:s.id,cwd,title:nativeTitle(s.header,receipt?.cwd===cwd&&receipt.born===s.header.createdAt?receipt.title:null),loaded:true,s};}catch{return null;}};
@@ -118,4 +153,4 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  async function resolve(row,{forImport=false,abort}={}){if(row.loaded)return loaded(row.id)===row.s&&rc(row.s.header.cwd)===row.cwd?row.s:null;const p=persist(),r=receipts.get(row.id),signal=abort?AbortSignal.any([abort,AbortSignal.timeout(60000)]):AbortSignal.timeout(forImport?60000:15000),current=()=>same()&&persist()?.identity===p?.identity&&!service.get(row.id);if(!r||!p?.identity||r.cwd!==row.cwd||!current())return null;const snap=await p.stat(row.id,{signal});if(!current()||snap?.revision!==row.revision||snap.formatStatus!=='current'||!match(snap.header,r))return null;
  const h=await p.open(row.id,'read',{signal});let events=[];try{if(!current()||h.id!==row.id||h.access!=='read'||h.inheritedEventCount!==0||!match(h.header,r))return null;if(forImport){events=await selectedPages(h,0,signal,current);if(!events)return null;}else for(;;){const page=await h.read(events.length,128,{signal});if(!current()||!Array.isArray(page.events)||page.events.length>128||events.length+page.events.length>250000)return null;for(const e of page.events){if(e?.seq!==events.length)return null;events.push(e);}if(page.events.length<128)break;}}finally{await h.close();}
  const s={id:row.id,header:snap.header,inheritedEventCount:0,seq:events.length,isOwnSeq:n=>Number.isSafeInteger(n)&&n>=0&&n<events.length,eventAt:n=>events[n]};auth.set(s,{rev:row.revision,identity:p.identity,cwd:r.cwd});return await recheck(s)?s:null;}
- return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,isolationGroups,fileTargets,workspaceTitle,issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,owns:s=>auth.has(s)&&valid(s)}};}
+ return {select:async(id,op)=>{const s=loaded(id);if(s||!op||!same())return s;const r=(await rows()).find(r=>r.id===id);return r?resolve(r):null;},catalog:async page=>{const all=await rows();return {items:all.slice((page-1)*20,page*20).map(({id,cwd,title,loaded})=>({id,cwd,title,loaded})),page,nextPage:page*20<all.length?page+1:null};},directory:{groups,managementGroups,isolationGroups,fileTargets,workspaceTitle,issueManual,resolveManual,validManual,recheckManual,resolve,valid,recheck,flags:receipts.flags,imported:receipts.imported,referencePage:receipts.referencePage,owns:s=>auth.has(s)&&valid(s)}};}

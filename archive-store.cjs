@@ -78,8 +78,9 @@ class ArchiveStore {
     if(answer&&(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=?').get(this.workspace,sid)))return 0;
     return this.db.prepare('INSERT OR IGNORE INTO import_reference_v1(project,sid,seq,userSeq,role,kind,text) VALUES(?,?,?,?,?,?,?)').run(this.p,sid,r.seq,r.userSeq,r.role,r.kind,r.text).changes;
   }
-  references({sid,page=1}){if(!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid reference page');
-    const rows=this.db.prepare(`SELECT seq,userSeq,role,kind,text FROM import_reference_v1 a WHERE project=? AND sid=? AND ${visible} ORDER BY seq LIMIT 4 OFFSET ?`).all(this.p,sid,(page-1)*3);
+  references(q){return ArchiveStore.readReferences(this.db,this.p,q);}
+  static readReferences(db,project,{sid,page=1}){if(!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid reference page');
+    const rows=db.prepare(`SELECT seq,userSeq,role,kind,text FROM import_reference_v1 a WHERE project=? AND sid=? AND ${visible} ORDER BY seq LIMIT 4 OFFSET ?`).all(project,sid,(page-1)*3);
     return {page,nextPage:rows.length>3?page+1:null,items:rows.slice(0,3).map(({seq,userSeq,role,kind,text})=>({classification:'reference',provenance:'post_import',role,text,source:{kind,sessionId:sid,seq,sourceEventSeqs:userSeq===seq?[seq]:[userSeq,seq]}}))};}
   fileReferences({sid,page=1},list=false){
     if(sid!==undefined&&!validSid(sid)||!pos(page)||page<1||page>10000000)throw TypeError('Invalid file reference page');
@@ -94,4 +95,4 @@ class ArchiveStore {
   source(id,model=false){if(typeof id!=='string'||!/^arc-[a-f0-9-]{36}$/.test(id))return null;
     return this.db.prepare(`SELECT id,sid,seq,userSeq,role,ts,day,text,digest FROM archive a WHERE project=? AND id=? AND ${model?'NOT EXISTS(SELECT 1 FROM archive_model_hold h WHERE h.id=a.id) AND ':''}${visible}`).get(this.p,id)??null;}
 }
-module.exports={ArchiveStore};
+module.exports={ArchiveStore,visible};

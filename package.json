@@ -1,6 +1,8 @@
 {
   "name": "dsh-standalone-memory",
-  "version": "0.19.0",
+  "version": "0.19.3",
+  "repository": { "type": "git", "url": "git+https://github.com/AnmotoShiika2026/dsh-standalone-memory.git" },
+  "homepage": "https://github.com/AnmotoShiika2026/dsh-standalone-memory#readme",
   "license": "Apache-2.0",
   "description": "Project-scoped offline memory with source-checked quotations for DeepSeek Harness",
   "type": "module",
@@ -51,6 +53,7 @@
     "docs",
     "locale",
     "README.md",
+    "install-local.ps1",
     "UPGRADE-CONSENT.md",
     "bound-query.mjs",
     "forget-host.mjs",
@@ -75,6 +78,9 @@
     "test": "node --test"
   },
   "dsh": {
+    "manifestVersion": 1,
+    "capabilities": ["fs:read", "fs:write", "network:egress", "sessions:read", "system-prompt:write", "tools:register", "client:ui"],
+    "labels": ["prompt-modification"],
     "bundle": {
       "patch": "./cordis.patch.yml"
     },

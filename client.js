@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const text=v=>typeof v==='string'&&v.length>0;
   const identifier=v=>text(v)&&v.length<=512&&!/[\r\n{}]/u.test(v);
   const lookup=(map,key)=>typeof key==='string'&&Object.hasOwn(map,key)?map[key]:undefined;
-  const reasons={disabled:'功能未启用。请核对已生效的配置和工作区归档状态。',not_found:'找不到可核验的记录。请核对所选会话和记录。',invalid_request:'请检查必填内容、编号和输入长度。',invalid_query:'请换一个简短、明确且允许查找的检索词。',invalid_range:'请填写有效日期，结束日期不能早于起始日期。',privacy_boundary:'按当前隐私规则，这次操作未执行。',stale_session:'会话已经变化，请重新列出并选择。',session_unavailable:'所选会话不可用，请重新列出会话。',unverified_source:'无法核验原话来源，请回到原会话核对。',unavailable:'暂时无法完成操作，请先核对当前状态。',select_session:'请先选择操作会话。',confirmation_required:'请再次确认后执行。',not_saved:'原话未收录，请核对完整原话。',rank_unavailable:'暂时无法比较候选原话，请稍后再查。',ambiguous:'有多条可能的记录，无法唯一确定目标。请核对记录编号。',limit:'会话内容超过本次导入上限，未导入。',budget_exceeded:'超过本次核验范围，请核对原话或按编号操作。',clarify_with_literal:'请填写要删除的完整原话。'};
+  const reasons={disabled:'功能未启用。请核对已生效的配置和工作区归档状态。',not_found:'找不到可核验的记录。请核对所选会话和记录。',invalid_request:'请检查必填内容、编号和输入长度。',invalid_query:'请换一个简短、明确且允许查找的检索词。',invalid_range:'请填写有效日期，结束日期不能早于起始日期。',privacy_boundary:'按当前隐私规则，这次操作未执行。',isolated_file_import:'所选会话受隔离保护，文件导入没有可用的隔离日志入口，未写入任何记录。请从会话清单导入。',stale_session:'会话已经变化，请重新列出并选择。',session_unavailable:'所选会话不可用，请重新列出会话。',unverified_source:'无法核验原话来源，请回到原会话核对。',unavailable:'暂时无法完成操作，请先核对当前状态。',select_session:'请先选择操作会话。',confirmation_required:'请再次确认后执行。',not_saved:'原话未收录，请核对完整原话。',rank_unavailable:'暂时无法比较候选原话，请稍后再查。',ambiguous:'有多条可能的记录，无法唯一确定目标。请核对记录编号。',limit:'会话内容超过本次导入上限，未导入。',budget_exceeded:'超过本次核验范围，请核对原话或按编号操作。',clarify_with_literal:'请填写要删除的完整原话。'};
   class DisplayError extends Error {}
   const safeMessage=e=>e instanceof DisplayError?e.message:uncertain;
   function recordLines(r,op,sourceName){
@@ -159,14 +159,15 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','将所选旧会话的可读内容存为后导入记录。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.19.0'},'v0.19.0')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.19.3'},'v0.19.3')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
-  .stm-studio{--line:var(--dsw-alias-border-l2,rgba(128,128,128,.35));--muted:var(--dsw-alias-label-secondary,currentColor);--wash:rgba(128,128,128,.075);color:var(--dsw-alias-label-primary,inherit);width:100%;max-width:860px;min-width:0;line-height:1.55;overflow-wrap:anywhere;container-type:inline-size}
-  .stm-studio *{box-sizing:border-box}.stm-studio h2,.stm-studio h3,.stm-studio h4,.stm-studio h5{margin:0;font-weight:650}.stm-studio h2{font-size:19px}.stm-studio h3{font-size:21px;line-height:1.4}.stm-studio h4{font-size:15px;margin:20px 0 9px}.stm-studio h5{font-size:14px;margin:4px 0}.stm-studio p{margin:6px 0 12px}.stm-studio small,.stm-kicker,.stm-hero p,.stm-card p{color:var(--muted)}.stm-kicker{font-size:11px;font-weight:650;letter-spacing:.09em}
+  .stm-studio{--line:var(--dsw-alias-border-l2,rgba(128,128,128,.35));--muted:var(--dsw-alias-label-secondary,currentColor);--wash:rgba(128,128,128,.075);color:var(--dsw-alias-label-primary,inherit);width:100%;max-width:860px;min-width:0;font-size:.875em;line-height:1.55;overflow-wrap:anywhere;container-type:inline-size}
+  .stm-studio *{box-sizing:border-box}.stm-studio h2,.stm-studio h3,.stm-studio h4,.stm-studio h5{margin:0;font-weight:650}.stm-studio h2{font-size:17px}.stm-studio h3{font-size:19px;line-height:1.4}.stm-studio h4{font-size:13px;margin:20px 0 9px}.stm-studio h5{font-size:12px;margin:4px 0}.stm-studio p{margin:6px 0 12px}.stm-studio small,.stm-kicker,.stm-hero p,.stm-card p{color:var(--muted)}.stm-kicker{font-size:11px;font-weight:650;letter-spacing:.09em}
+  .stm-imported{margin-inline:6px;border:1px solid var(--line);border-radius:999px;padding:1px 5px}
   .stm-tabs,.stm-cards{display:grid;gap:5px}.stm-tabs{grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));border:1px solid var(--line);border-radius:14px;background:var(--wash);padding:5px;margin:12px 0 16px}.stm-studio button,.stm-studio select,.stm-studio input:not([type=checkbox]),.stm-studio textarea{max-width:100%;min-width:0;border:1px solid var(--line);background:var(--dsw-alias-bg-base,transparent);color:inherit;border-radius:8px;font:inherit;padding:5px 9px}.stm-studio button:not(:disabled){cursor:pointer}.stm-studio button:disabled{opacity:.55}.stm-studio button:hover:not(:disabled){border-color:currentColor}.stm-tabs button{border-color:transparent;background:transparent;font-size:13px}.stm-tabs button[aria-selected=true]{font-weight:700;background:var(--dsw-alias-brand-primary,CanvasText);color:var(--dsw-alias-label-primary-foreground,Canvas);border-color:transparent}.stm-studio :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:2px}
-  .stm-hero,.stm-card,.stm-guide,.stm-box{border:1px solid var(--line);border-radius:14px;padding:14px 16px}.stm-hero{background:linear-gradient(115deg,var(--wash),transparent);padding:20px}.stm-hero p,.stm-card p{margin-bottom:0}.stm-hero .stm-version{display:block;width:fit-content;margin:10px 0 0 auto;font-size:11px;line-height:1.5;letter-spacing:.04em;font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:999px;padding:1px 8px}.stm-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:9px}.stm-guide{padding-left:36px}.stm-guide li+li{margin-top:6px}.stm-studio fieldset{min-inline-size:0}.stm-box{margin:10px 0}.stm-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.stm-setting input{width:16px;height:16px;accent-color:var(--dsw-alias-brand-primary,auto)}.stm-setting small{display:block;font-size:12px}.stm-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.stm-studio [role=alert]{color:var(--dsw-alias-state-error-primary,currentColor)}
+  .stm-hero,.stm-card,.stm-guide,.stm-box{border:1px solid var(--line);border-radius:14px;padding:14px 16px}.stm-hero{background:linear-gradient(115deg,var(--wash),transparent);padding:20px}.stm-hero p,.stm-card p{margin-bottom:0}.stm-hero .stm-version{display:block;width:fit-content;margin:10px 0 0 auto;font-size:11px;line-height:1.5;letter-spacing:.04em;font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:999px;padding:1px 8px}.stm-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:9px}.stm-guide{padding-left:36px}.stm-guide li+li{margin-top:6px}.stm-studio fieldset{min-inline-size:0}.stm-box{margin:10px 0}.stm-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.stm-setting input{width:16px;height:16px;accent-color:var(--dsw-alias-brand-primary,auto)}.stm-setting small{display:block;font-size:11px}.stm-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.stm-studio [role=alert]{color:var(--dsw-alias-state-error-primary,currentColor)}
   @container(max-width:420px){.stm-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.stm-hero,.stm-card,.stm-box{padding:12px}.stm-tabs button{min-height:36px}}`;
 
   const scopeKey=(w,id)=>JSON.stringify([w,id]);
@@ -195,7 +196,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       for(const title of titles)counts.set(title,(counts.get(title)||0)+1);
       result.push({workspaceId:w.workspaceId,cwd:w.cwd,displayName:w.displayName,count:w.count,items:items.map((s,i)=>{const title=titles[i],index=(indices.get(title)||0)+1;indices.set(title,index);
         let label=counts.get(title)>1?title+'（'+index+'）':title;while(used.has(label))label+='（另一会话）';used.add(label);
-        return {id:s.id,title,actionable:s.actionable===true,reason:lookup(blockedLabels,s.reason)?s.reason:undefined,sessionIsolated:typeof s.sessionIsolated==='boolean'?s.sessionIsolated:undefined,globalIsolated:s.globalIsolated===true,isolated:s.isolated===true,cwd:w.cwd,displayName:w.displayName,label,key:scopeKey(w.workspaceId,s.id)};})});
+        return {id:s.id,title,actionable:s.actionable===true,reason:lookup(blockedLabels,s.reason)?s.reason:undefined,sessionIsolated:typeof s.sessionIsolated==='boolean'?s.sessionIsolated:undefined,globalIsolated:s.globalIsolated===true,imported:purpose==='import'&&s.imported===true,isolated:s.isolated===true,cwd:w.cwd,displayName:w.displayName,label,key:scopeKey(w.workspaceId,s.id)};})});
     }
     return result;
   }
@@ -210,7 +211,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   }
   const manualReason=reason=>reason==='profile_unverified'||reason==='derived_session';
   const selectable=(s,isolation)=>s.actionable||(!isolation&&manualReason(s.reason));
-  function SessionChooser({catalog,selected,expanded,onExpand,onCheck,disabled,isolation,filtering}){
+  function SessionChooser({catalog,selected,expanded,onExpand,onCheck,onView,disabled,isolation,filtering}){
     const all=catalog.flatMap(w=>w.items),available=all.filter(s=>selectable(s,isolation));
     function box(label,rows,caption,title){
       rows=rows.filter(s=>selectable(s,isolation));const n=rows.reduce((sum,s)=>sum+Number(selected.has(s.key)),0),mixed=n>0&&n<rows.length;
@@ -222,11 +223,42 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       ...catalog.map(w=>h('section',{key:w.workspaceId,style:{...panelStyle,minWidth:0}},h('div',{style:layout},
         filtering?h('strong',{title:w.cwd},w.displayName):h('button',{title:w.cwd,type:'button','aria-expanded':expanded.has(w.workspaceId),onClick:()=>onExpand(w.workspaceId),style:{maxWidth:'100%',overflowWrap:'anywhere'}},(expanded.has(w.workspaceId)?'收起 ':'展开 ')+w.displayName),
         box('工作区 '+w.displayName,w.items,(filtering?'选择此工作区内匹配的会话（':'选择此工作区（')+w.items.length+' 个会话）',w.cwd)),
-        (expanded.has(w.workspaceId)||filtering)&&h('ul',{style:{paddingInlineStart:'1rem',listStyle:'none'}},...w.items.map(s=>h('li',{key:s.key},box('会话 '+s.label,[s],s.label),!isolation&&selected.has(s.key)&&h('small',null,' · 后导入'),!s.actionable&&h('small',null,' · '+(!isolation&&manualReason(s.reason)?'可选择并核验导入，不授予隔离或其他权限':lookup(blockedLabels,s.reason)||'无法核验操作资格')) ,isolation&&s.actionable&&s.globalIsolated&&h('small',null,' · 已受全局隔离保护')))))));
+        (expanded.has(w.workspaceId)||filtering)&&h('ul',{style:{paddingInlineStart:'1rem',listStyle:'none'}},...w.items.map(s=>h('li',{key:s.key},box('会话 '+s.label,[s],s.label),!isolation&&s.imported&&h('small',{className:'stm-imported'},'已导入过'),!isolation&&s.imported&&!disabled&&onView&&h('button',{type:'button',onClick:()=>onView(w,s)},'打开日志'),!isolation&&selected.has(s.key)&&h('small',null,' · 后导入'),!s.actionable&&h('small',null,' · '+(!isolation&&manualReason(s.reason)?'可选择并核验导入，不授予隔离或其他权限':lookup(blockedLabels,s.reason)||'无法核验操作资格')) ,isolation&&s.actionable&&s.globalIsolated&&h('small',null,' · 已受全局隔离保护')))))));
   }
   // invoke is a fresh closure for each plugin connection; never share a snapshot across profiles.
   const catalogSnapshots=new WeakMap();
-  function SelectedFileImport({invoke}){
+  // Open synchronously from the gesture. The resulting file is plain text and is
+  // generated from authorized reference pages, never from a native session path.
+  async function openImportLog(invoke,op,args,title,current){
+    const viewer=window.open('about:blank','_blank');
+    if(!viewer)throw new DisplayError('浏览器阻止了日志窗口，请允许弹出窗口后重试。');
+    let url;
+    try{
+      viewer.opener=null;
+      const parts=['\ufeff后导入日志（非原话） · '+title+'\n'];
+      let total=parts[0].length;
+      for(let page=1;;page++){
+        if(!current()||viewer.closed){viewer.close();return;}
+        const d=await invoke({op,args:{...args,page}});
+        if(!current()||viewer.closed){viewer.close();return;}
+        if(!Array.isArray(d?.items)||d.items.length>20||(d.page!=null&&d.page!==page)||(d.nextPage!=null&&(d.nextPage!==page+1||!d.items.length)))throw catalogError();
+        for(const r of d.items){
+          if(r?.classification!=='reference'||r.provenance!=='post_import'||typeof r.text!=='string'||!['user','assistant'].includes(r.role)||!Number.isSafeInteger(r.source?.seq)||(args.sessionId&&r.source.sessionId!==args.sessionId))throw catalogError();
+          const session=typeof r.source.sessionId==='string'&&!args.sessionId?' · 会话 '+r.source.sessionId:'';
+          const entry='\n['+(r.role==='user'?'用户':'助手')+session+' · 来源序号 '+r.source.seq+']\n'+r.text+'\n';
+          total+=entry.length;if(total>32*1024*1024)throw new DisplayError('后导入日志超过 32 Mi 字符，未打开不完整的文件。');
+          parts.push(entry);
+        }
+        if(d.nextPage==null)break;
+        if(page>=10000)throw new DisplayError('后导入日志页数过多，未打开不完整的文件。');
+      }
+      if(parts.length===1)parts.push('\n没有后导入记录。\n');
+      url=URL.createObjectURL(new Blob(parts,{type:'text/plain;charset=utf-8'}));
+      viewer.location.replace(url);
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch(e){if(url)URL.revokeObjectURL(url);viewer.close();throw e;}
+  }
+  function SelectedFileImport({invoke,onImported}){
     const [file,setFile]=React.useState(null),[dest,setDest]=React.useState(''),[targets,setTargets]=React.useState([]),[page,setPage]=React.useState(1),[note,msg]=React.useState(''),[busy,setBusy]=React.useState(false),[key,setKey]=React.useState(0);
     const locked=React.useRef(false),live=React.useRef(true);React.useEffect(()=>{live.current=true;return ()=>{live.current=false}},[]);
     const limit=8*1024*1024,target=targets.find(w=>w.workspaceId===dest);
@@ -234,46 +266,42 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       if(r?.page!==page||!Array.isArray(r.items)||r.items.length>20||r.items.some(w=>!identifier(w?.workspaceId)||!text(w.cwd)||!text(w.displayName))||(r.nextPage!=null&&r.nextPage!==page+1))throw catalogError();
       setTargets([...targets,...r.items]);setPage(r.nextPage??null);if(!targets.length&&!r.items.length)msg('宿主未提供可核验的目标工作区，未写入任何记录。请在工作区恢复后重试。');
     }catch(e){if(live.current)msg(safeMessage(e))}finally{locked.current=false;if(live.current)setBusy(false)}}
-    const [records,setRecords]=React.useState(null);
-    async function view(n){if(!target||locked.current)return;locked.current=true;setBusy(true);setRecords(null);msg('');try{const r=await invoke({op:'fileImportReferences',args:{workspaceId:target.workspaceId,page:n}});if(!live.current)return;
-      if(r?.page!==n||!Array.isArray(r.items)||r.items.length>20||(r.nextPage!=null&&r.nextPage!==n+1)||r.items.some(row=>row?.classification!=='reference'||row.provenance!=='post_import'||typeof row.text!=='string'))throw catalogError();setRecords({items:r.items,page:n,next:r.nextPage});
+    async function view(){if(!target||locked.current)return;locked.current=true;setBusy(true);msg('');try{
+      await openImportLog(invoke,'fileImportReferences',{workspaceId:target.workspaceId},target.displayName,()=>live.current);
     }catch(e){if(live.current)msg(safeMessage(e))}finally{locked.current=false;if(live.current)setBusy(false)}}
-    async function submit(){if(!file||!target||locked.current)return;setRecords(null);locked.current=true;setBusy(true);msg('');try{const bytes=new Uint8Array(await file.arrayBuffer());if(!live.current)return;if(bytes.length!==file.size||!bytes.length||bytes.length>limit)throw catalogError();
+    async function submit(){if(!file||!target||locked.current)return;locked.current=true;setBusy(true);msg('');try{const bytes=new Uint8Array(await file.arrayBuffer());if(!live.current)return;if(bytes.length!==file.size||!bytes.length||bytes.length>limit)throw catalogError();
       const parts=[];for(let i=0;i<bytes.length;i+=24576)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
       const r=await invoke({op:'importSelectedFile',args:{workspaceId:target.workspaceId,base64:parts.join('')},confirm:true});if(!live.current)return;
       if(r?.status!=='ok'||r.inserted!==0||r.destination!=='imported_references'||!count(r.referenceCount)||!count(r.skippedCount))throw new DisplayError(uncertain);
-      msg(file.name+' → '+target.displayName+'（'+target.cwd+'）：新增后导入记录 '+r.referenceCount+' 条，跳过 '+r.skippedCount+' 条。');setFile(null);setKey(key+1);
+      msg(file.name+' → '+target.displayName+'（'+target.cwd+'）：新增后导入记录 '+r.referenceCount+' 条，跳过 '+r.skippedCount+' 条。');setFile(null);setKey(key+1);if(r.referenceCount>0)onImported?.();
     }catch(e){if(live.current)msg(safeMessage(e))}finally{locked.current=false;if(live.current)setBusy(false)}}
     return h('section',{className:'stm-box','aria-label':'从文件导入'},h('h4',null,'从文件导入'),h('p',null,'会话清单打不开时，可手动选择原生会话文件（最多 8 MiB）。仅在确认后才读取文件并发送到当前 DSH 宿主；仅存为后导入记录，不作本人原话。'),
       h('label',null,'会话文件 ',h('input',{key,type:'file',disabled:busy,'aria-label':'会话文件',onChange:e=>{if(locked.current)return;const f=e.target.files?.[0];setFile(f?.size>0&&f.size<=limit?f:null);msg(f&&(!f.size||f.size>limit)?'请选择非空且不超过 8 MiB 的会话文件。':'')}})),
-      page&&h('button',{type:'button',disabled:busy,onClick:load},page===1?'加载目标工作区':'更多目标工作区'),h('label',null,'目标工作区 ',h('select',{'aria-label':'目标工作区',value:dest,disabled:busy,onChange:e=>{if(!locked.current){setDest(e.target.value);setRecords(null);msg('')}}},h('option',{value:''},'请选择'),...targets.map(w=>h('option',{key:w.workspaceId,value:w.workspaceId},w.displayName+' · '+w.cwd)))),
-      file&&target&&h('p',null,'待确认：'+file.name+'（'+file.size+' 字节） → '+target.displayName+' · '+target.cwd),h('button',{type:'button',disabled:busy||!file||!target,onClick:submit},'确认导入所选文件'),note&&h('p',{role:'status'},note),target&&h('button',{type:'button',disabled:busy,onClick:()=>view(1)},'查看工作区文件后导入记录'),records&&h('section',{'aria-label':'文件后导入记录'},h('h5',null,target.displayName+' · 文件后导入记录 · 第 '+records.page+' 页'),records.items.length?h('ol',null,...records.items.map((r,i)=>h('li',{key:i},h('small',null,'后导入 · 文件'),h('pre',{style:outputStyle},r.text)))):h('p',null,'此工作区没有文件后导入记录。'),records.page>1&&h('button',{type:'button',disabled:busy,onClick:()=>view(records.page-1)},'上一页文件记录'),records.next&&h('button',{type:'button',disabled:busy,onClick:()=>view(records.next)},'下一页文件记录'),h('button',{type:'button',disabled:busy,onClick:()=>setRecords(null)},'关闭文件记录')));
+      page&&h('button',{type:'button',disabled:busy,onClick:load},page===1?'加载目标工作区':'更多目标工作区'),h('label',null,'目标工作区 ',h('select',{'aria-label':'目标工作区',value:dest,disabled:busy,onChange:e=>{if(!locked.current){setDest(e.target.value);msg('')}}},h('option',{value:''},'请选择'),...targets.map(w=>h('option',{key:w.workspaceId,value:w.workspaceId},w.displayName+' · '+w.cwd)))),
+      file&&target&&h('p',null,'待确认：'+file.name+'（'+file.size+' 字节） → '+target.displayName+' · '+target.cwd),h('button',{type:'button',disabled:busy||!file||!target,onClick:submit},'确认导入所选文件'),note&&h('p',{role:'status'},note),target&&h('button',{type:'button',disabled:busy,onClick:view},'查看工作区文件后导入记录'));
   }
   function Console({invoke,request}){
     const [tab,setTab]=React.useState('home'),[catalog,setCatalog]=React.useState(null),[ready,setReady]=React.useState(false);
     const [base,setBase]=React.useState(new Set()),[iso,setIso]=React.useState(new Set()),[imports,setImports]=React.useState(new Set());
     const [expanded,setExpanded]=React.useState({isolation:new Set(),legacy:new Set()}),[pending,setPending]=React.useState(null);
     const [busy,setBusy]=React.useState(false),[message,setMessage]=React.useState('');
-    const [catalogIssue,setCatalogIssue]=React.useState(''),[refs,setRefs]=React.useState(null);
-    async function readReferences(w,s,page){
-      if(tab!=='legacy'||!ready||filtering||lock.current||imports.size!==1||!imports.has(s.key))return;
-      const run=++seq.current;lock.current=true;setBusy(true);setRefs(null);setMessage('');
-      try{const d=await invoke({op:'importReferences',args:{workspaceId:w.workspaceId,sessionId:s.id,page}});
-        if(seq.current!==run)return;
-        if(!Array.isArray(d.items)||d.items.length>20||(d.nextPage!=null&&d.nextPage!==page+1)||d.items.some(r=>r?.classification!=='reference'||r.provenance!=='post_import'||typeof r.text!=='string'||typeof r.role!=='string'||r.source?.sessionId!==s.id||!Number.isSafeInteger(r.source.seq)))throw catalogError();
-        setRefs({key:s.key,label:s.label,page,nextPage:d.nextPage,items:d.items});
-      }catch(e){if(seq.current===run)setMessage(safeMessage(e));}finally{if(seq.current===run){lock.current=false;setBusy(false);}}
+    const [catalogIssue,setCatalogIssue]=React.useState('');
+    async function readReferences(w,s){
+      if(tab!=='legacy'||!ready||lock.current)return;
+      const run=++seq.current;lock.current=true;setBusy(true);setMessage('');
+      try{await openImportLog(invoke,'importReferences',{workspaceId:w.workspaceId,sessionId:s.id},s.label,()=>seq.current===run);}
+      catch(e){if(seq.current===run)setMessage(safeMessage(e));}finally{if(seq.current===run){lock.current=false;setBusy(false);}}
     }
     const lock=React.useRef(false),seq=React.useRef(0);React.useEffect(()=>()=>{++seq.current;lock.current=false;},[]);
     const [name,setName]=React.useState(''),[workspace,setWorkspace]=React.useState('');
     const filtering=!!(name.trim()||workspace.trim());
-    const clear=()=>{setName('');setWorkspace('');setPending(null);setRefs(null);setMessage('')};
+    const clear=()=>{setName('');setWorkspace('');setPending(null);setMessage('')};
     if(!catalogSnapshots.has(invoke))catalogSnapshots.set(invoke,{});
     const previous={current:catalogSnapshots.get(invoke)}, writing=React.useRef(false);
     const intents=React.useRef({isolation:new Map(),legacy:new Map()});
     const isolation=tab==='isolation',selected=isolation?iso:imports,setSelected=isolation?setIso:setImports;
     async function refresh(t=tab){
-      if(lock.current)return;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');setCatalogIssue('');setReady(false);setRefs(null);
+      if(lock.current)return;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');setCatalogIssue('');setReady(false);
       try{
         let liveArrived=false;
         if(purposes[t]&&!previous.current[t])void invoke({op:'cachedDirectory'}).then(({groups})=>{
@@ -297,7 +325,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       }catch(e){if(seq.current===run)setCatalogIssue(safeMessage(e))}finally{if(seq.current===run){setBusy(false);lock.current=false}}
     }
     function switchTab(t){if(writing.current||t===tab)return;++seq.current;lock.current=false;setReady(false);setCatalog(previous.current[t]||null);setBusy(false);setCatalogIssue('');setTab(t);clear();if(t==='main'||purposes[t])refresh(t)}
-    function check(rows,on){if(lock.current||!ready)return;setRefs(null);for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
+    function check(rows,on){if(lock.current||!ready)return;for(const s of rows){const prev=intents.current[tab].get(s.key);if(!on&&(!isolation||!base.has(s.key)))intents.current[tab].delete(s.key);else intents.current[tab].set(s.key,{on,cwd:s.cwd,cold:!!prev?.cold||!s.actionable});}setPending(null);setMessage('');setSelected(prev=>{const next=new Set(prev);for(const s of rows)if(on)next.add(s.key);else next.delete(s.key);return next})}
     function plan(){
       const result=[];for(const w of catalog||[]){const rows=w.items.filter(s=>selectable(s,isolation)&&(isolation?base.has(s.key)!==iso.has(s.key):imports.has(s.key)));if(rows.length)result.push({...w,items:rows})}return result;
     }
@@ -345,7 +373,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     async function submit(){
       const batch=isolation?plan():pending;
       if(filtering||!batch?.length||!ready||lock.current)return;writing.current=true;lock.current=true;const run=++seq.current;setBusy(true);setPending(null);setMessage('');
-      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();const receipts=[];let success=0,failed=0,references=0,skipped=0;
+      const nextBase=new Set(base),remaining=new Set(imports),errors=new Map();const receipts=[],importedKeys=new Set();let success=0,failed=0,references=0,skipped=0;
       function fail(w,why,n){failed+=n;const k=JSON.stringify([w.workspaceId,why]);errors.set(k,{w,why,n:(errors.get(k)?.n||0)+n})}
       try{for(const w of batch){for(const enabled of isolation?[true,false]:[null]){
         const rows=isolation?w.items.filter(s=>iso.has(s.key)===enabled):w.items;
@@ -359,38 +387,38 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
               if(data.inserted!==0)throw new DisplayError(uncertain);references+=data.referenceCount;skipped+=data.skippedCount;
               for(const s of chunk){const r=data.items.find(x=>x.id===s.id),why=r.status==='ok'?(r.inserted+r.referenceCount?'已导入':'无新增或已存在'):(r.status==='privacy_boundary'?'检测到隐私要求或无法判定其作用范围，本会话未写入。':r.status==='timeout'?'本次读取超时，未确认导入。':lookup(reasons,r.status)||lookup(blockedLabels,r.status)||uncertain);
                 receipts.push(w.displayName+' · '+s.label+'：'+(r.status==='ok'&&r.inheritedOnly===true?'仅有继承历史，无本会话新增对话':why)+(r.status==='ok'?'（后导入 '+r.referenceCount+'，跳过 '+r.skippedCount+'）':'')+(count(r.inheritedCount)&&r.inheritedCount>0?'；未复制继承事件 '+r.inheritedCount+' 个':''));
-                if(r.status==='ok'){success++;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,why,1);}
+                if(r.status==='ok'){if(r.referenceCount>0||r.imported===true)importedKeys.add(s.key);success++;remaining.delete(s.key);intents.current.legacy.delete(s.key)}else fail(w,why,1);}
             }
           }catch(e){const why=safeMessage(e);fail(w,why,chunk.length);for(const s of chunk)receipts.push(w.displayName+' · '+s.label+'：'+why+(isolation?'（未确认保存）':'（数量未核实）'));}
         }
       }}if(seq.current!==run)return;
+        if(importedKeys.size)setCatalog(list=>list.map(w=>({...w,items:w.items.map(s=>importedKeys.has(s.key)?{...s,imported:true}:s)})));
         setBase(nextBase);setImports(remaining);setMessage(h('span',null,'成功 '+success+' 个会话'+(isolation?'。':'，本次新增后导入记录 '+references+' 条，跳过 '+skipped+' 条。'),...receipts.map((r,i)=>h('span',{key:'receipt'+i},'\n'+r)),failed?'\n'+failed+' 个会话未能确认；已保留待处理项。请先核对状态。':'',...[...errors].map(([key,{w,why,n}])=>h('span',{key,title:w.cwd},'\n'+n+' 个 · '+w.displayName+'：'+why))));
       }finally{if(seq.current===run){writing.current=false;lock.current=false;setBusy(false)}}
     }
     const work=plan(),size=work.reduce((n,w)=>n+w.items.length,0);
     const refTarget=tab==='legacy'&&ready&&!filtering&&imports.size===1&&size===1?work[0].items[0]:null;
     const btn=(t,fn,disabled)=>h('button',{type:'button',onClick:fn,disabled:busy||!!disabled},t);
-    const chooser=(isolation||tab==='legacy')&&catalog&&h(SessionChooser,{catalog:filtered(catalog,name,workspace),selected,expanded:expanded[tab],disabled:busy||!ready,isolation,filtering,onCheck:check,onExpand:id=>setExpanded(prev=>{const next=new Set(prev[tab]);if(next.has(id))next.delete(id);else next.add(id);return {...prev,[tab]:next}})});
+    const chooser=(isolation||tab==='legacy')&&catalog&&h(SessionChooser,{catalog:filtered(catalog,name,workspace),selected,expanded:expanded[tab],disabled:busy||!ready,isolation,filtering,onCheck:check,onView:readReferences,onExpand:id=>setExpanded(prev=>{const next=new Set(prev[tab]);if(next.has(id))next.delete(id);else next.add(id);return {...prev,[tab]:next}})});
     const grouped=tab==='isolation'||tab==='legacy';
     return h('section',{'aria-label':'原话记忆',className:'stm-studio'},
       h('style',null,css),h('h2',null,'原话记忆'),h('div',{role:'tablist','aria-label':'原话记忆导航',className:'stm-tabs'},...Object.entries(tabTitles).map(([key,title],i,entries)=>h('button',{key,type:'button',role:'tab',id:'stm-tab-'+key,'aria-controls':'stm-tabpanel','aria-selected':tab===key,tabIndex:tab===key?0:-1,disabled:writing.current,onClick:()=>switchTab(key),onKeyDown:e=>{const n=entries.length,j={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];if(j===undefined)return;e.preventDefault();e.currentTarget.parentNode.children[j].focus();switchTab(entries[j][0])}},title))),
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
         tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),grouped?btn('刷新会话清单',()=>refresh()):h('p',null,pageInfo[tab][1])),
           tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):grouped?null:h('div',{className:'stm-box'},h('p',null,'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&catalog&&(ready?h(DataActions,{invoke,catalog}):h('ul',{'aria-label':'缓存会话目录'},...catalog.map(w=>h('li',{key:w.workspaceId},workspaceName(w),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label))))))))),
-        tab==='legacy'&&h(SelectedFileImport,{invoke}),
+        tab==='legacy'&&h(SelectedFileImport,{invoke,onImported:()=>refresh('legacy')}),
         grouped&&h('section',null,h('p',null,isolation?'勾选并保存，将该会话的记忆移入私域；取消勾选并保存，将其移回同一工作区共享。保存只修改本次有变化的项目，全局隔离优先。':'手动选择并确认后，仅将所选旧会话存为「后导入」记录，不写精选记忆，不修改原会话。'),
           filterFields(name,workspace,v=>{setPending(null);setName(v)},v=>{setPending(null);setWorkspace(v)},clear,busy),
           filtering&&h('p',{role:'status'},'仅显示匹配会话；全选及工作区勾选只影响匹配项。请清除筛选并核对全部选择后提交。'),
           h('div',{style:{maxHeight:'min(40vh,22rem)',overflowY:'auto',margin:'8px 0'}},chooser),
           isolation?btn('保存隔离变更',submit,!ready||!size||filtering):btn('核验所选',verify,!ready||!size||!!pending||filtering),
-          refTarget&&btn('查看后导入记录',()=>readReferences(work[0],refTarget,1)),
-          refTarget&&refs?.key===refTarget.key&&h('section',{'aria-label':'后导入记录',className:'stm-box'},h('h4',null,refs.label+' · 后导入记录 · 第 '+refs.page+' 页'),h('p',null,'每条记录均标记为「后导入」，不能作为本人原话或记忆依据。'),refs.items.length?h('ol',null,...refs.items.map((r,i)=>h('li',{key:i},h('small',null,'后导入 · '+r.role+' · 来源序号 '+r.source.seq),h('pre',{style:outputStyle},r.text)))):h('p',null,'没有后导入记录。'),refs.page>1&&btn('上一页后导入记录',()=>readReferences(work[0],refTarget,refs.page-1)),refs.nextPage&&btn('下一页后导入记录',()=>readReferences(work[0],refTarget,refs.nextPage)),btn('关闭后导入记录',()=>setRefs(null))),
+          refTarget&&btn('查看后导入记录',()=>readReferences(work[0],refTarget))),
         pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：'+(isolation?'保存隔离':'导入旧会话')),
           h('p',null,pending.length+' 个工作区，'+pending.reduce((n,w)=>n+w.items.length,0)+' 个会话'),...pending.map(w=>h('p',{key:w.workspaceId,title:w.cwd},w.displayName+' · '+w.items.length+' 个会话'+(isolation?'（开启 '+w.items.filter(s=>iso.has(s.key)).length+'，取消 '+w.items.filter(s=>!iso.has(s.key)).length+'）':''))),
           h('details',null,h('summary',null,'核对所选会话'),h('div',{style:{maxHeight:'12rem',overflowY:'auto'}},...pending.map(w=>h('section',{key:w.workspaceId},h('strong',{title:w.cwd},w.displayName),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label,isolation?(iso.has(s.key)?' · 开启隔离':' · 取消隔离'):' · 后导入'))))))),
           pending.some(w=>w.items.some(s=>s.manualImportToken))&&h('p',null,'以下旧会话需要你逐项核对。开始导入仅允许这次复制，不赋予其他工具或隔离权限：'+pending.flatMap(w=>w.items.filter(s=>s.manualImportToken).map(s=>w.displayName+' · '+s.label)).join('；')),
           h('p',null,'所有手选会话均只写入「后导入」记录，包括已有归属的会话。后导入记录不作为本人原话或记忆依据，不修改 DSH 自身聊天。'),
-          h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit)))),
+          h('div',{style:layout},btn('取消',()=>setPending(null)),btn(isolation?'确认保存隔离':'开始导入',submit))),
         catalog&&!ready&&h('p',{role:'status'},busy?'缓存目录（只读），正在刷新…':'缓存目录（只读），请刷新后再操作。'),
         busy&&h('p',{role:'status'},'正在等待宿主回执…'),catalogIssue&&h('p',{role:'alert'},catalogIssue),message&&h('p',{role:'status',style:outputStyle},message)))
   }

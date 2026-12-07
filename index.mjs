@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import isolation from './session-isolation.cjs';
 import core from './core.cjs';
 import {registerForget} from './forget-host.mjs';
 import { registerAutomatic } from './auto-host.mjs';
@@ -104,16 +106,20 @@ export function apply(ctx,config={}){
     const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);
     try{return run(db);}finally{db.close();}};
   const fileImport=s=>{if(config.conversationArchive===false||!s.fileSource||ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)return {status:'disabled'};
-    const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{return importSelected(s,db,getImportSince);}finally{db.close();}};
+    // File logs can read only the workspace domain. Never fall back to it for an isolated SID.
+    if(config.sessionIsolation===true)return {status:'isolated_file_import'};
+    const c=context(ctx,{agent:{id:s.id}},s),file=path.join(c.dir,c.token+'.sqlite');
+    if(c.project!==s.header.cwd)return {status:'unavailable'};
+    if(fs.existsSync(file)){const read=new DatabaseSync(file,{readOnly:true});try{
+      if(read.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='isolated_session_v1'").get()&&isolation.selected(read,c.project,s.id))return {status:'isolated_file_import'};
+    }finally{read.close();}}
+    fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{return importSelected(s,db,getImportSince);}finally{db.close();}};
   const fileReferencePage=(cwd,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');const id='file-reference-management',c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],page,nextPage:null};const db=new core.Store(file,c.project,{globalIsolation:config.sessionIsolation===true});try{return db.fileReferencePage({page});}finally{db.close();}};
   // Only the owner directory dispatcher supplies a canonical workspace + unique IDs.
   const isolate=(cwd,ids,enabled)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
     const id=ids[0],c=context(ctx,{agent:{id}},{id,header:{id,cwd}});fs.mkdirSync(c.dir,{recursive:true,mode:0o700});
     const db=new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{globalIsolation:config.sessionIsolation===true});try{return db.setSessionIsolation(ids,enabled,{global:config.sessionIsolation===true});}finally{db.close();}};
-  const referencePage=(cwd,id,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
-    // The owner dispatcher resolves both keys from the fresh host directory; do not reopen the source.
-    const c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],nextPage:null};const db=openStore(c);
-    try{return db.archiveReferences({sid:id,page});}finally{db.close();}};
+  const referencePage=(cwd,id,page)=>consoleScope.directory.referencePage(cwd,id,page,config.sessionIsolation===true);
   // No tool registration or headless fallback: management is reachable only via the optional owner UI transport.
   ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,isolate,manualImport,fileImport,fileReferencePage,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});

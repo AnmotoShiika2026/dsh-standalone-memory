@@ -1,6 +1,6 @@
 # 原话记忆 · DSH 独立插件
 
-**0.19.0 · 本地记忆，中文模型可在「语义模型选择」中一键下载并启用。** 这个插件帮你在同一个 DSH profile、同一个工作目录里找回对话原文。它回答的是「谁在什么时候说过什么」，不保证「当时的话现在仍然成立」。例如，助手在戏里说“我在北站等你”，可以作为助手台词回看，不能记作用户住在北站。
+**0.19.3 · 本地记忆，中文模型可在「语义模型选择」中一键下载并启用。** 这个插件帮你在同一个 DSH profile、同一个工作目录里找回对话原文。它回答的是「谁在什么时候说过什么」，不保证「当时的话现在仍然成立」。例如，助手在戏里说“我在北站等你”，可以作为助手台词回看，不能记作用户住在北站。
 
 遇到旧会话导入失败或显示「无新增」？见[导入结果与兼容边界](docs/import-compatibility.md)。
 
@@ -8,7 +8,7 @@
 
 复制给能运行本机命令的 AI：
 
-> 请按 https://github.com/AnmotoShiika2026/dsh-standalone-memory/blob/main/AGENTS.md 安装原话记忆 v0.11.3 到 DSH 的 desktop profile。先说明归档默认行为，核对安装包哈希，安装后验证版本；不要导入旧聊天或自动重启。
+> 请用我提供的本地发行包和发布方公布的 SHA-256，把原话记忆安装到 DSH 的 desktop profile。先说明归档默认行为，核对安装包哈希，安装后验证版本；先确认安装过程是否允许向 registry 查询，不要导入旧聊天或自动重启。
 
 其他 profile 请把 `desktop` 换成实际名称。已有 DSH 即可，无需克隆仓库或登录 GitHub。
 
@@ -16,14 +16,19 @@
 
 新工作区默认在本机保存符合条件的用户文本和已完成的助手可见答复；原有工作区已明确关闭的状态应保留。它默认不补录安装前的聊天，也不保存推理、工具调用或未完成的输出。库是**明文**，不是保密保险箱；本地检索不需要密钥，但发送给对话模型的原文仍受你所选模型和 DSH 的数据政策约束。若不想留存，先看下文的开关，再发送私人内容。
 
-拿到经维护者确认的 **0.11.2 本地 tgz 和独立 SHA-256** 后，在 PowerShell 执行；把 `desktop` 换成你实际使用的 profile。不要用开发包替代：
+拿到经维护者确认的**本地发行包和独立 SHA-256** 后，在 PowerShell 执行；把 `desktop` 换成你实际使用的 profile。不要用开发包替代：
 
 ```powershell
-$pkg = 'C:\Downloads\dsh-standalone-memory-0.11.2.tgz'
-(Get-FileHash -Algorithm SHA256 $pkg).Hash   # 人工对照；不一致就停止
+$pkg = 'C:\Downloads\dsh-standalone-memory-0.19.3.tgz'
+$expected = '<发行方公布的 SHA-256>'
+if ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash -ne $expected) { throw '安装包校验失败' }
 dsh --version
-dsh plugin --profile desktop add --offline --ignore-scripts "$pkg"
+dsh plugin --profile desktop add --prefer-offline --ignore-scripts "$pkg"
+if ($LASTEXITCODE -ne 0) { throw '安装失败，请检查上一条报错' }
+dsh plugin --profile desktop list dsh-standalone-memory --depth 0
 ```
+
+也可用 [Windows 安装脚本](<install-local.ps1>)并指定 `-ProfileName`、`-PackagePath` 和 `-Sha256`。本插件始终从本地包读取；`--prefer-offline` 优先用默认缓存，但允许 pnpm 向已配置的 registry 查询缺失信息。必须离线时改用 `--offline`（脚本加 `-Offline`），不会自动联网重试。`ERR_PNPM_NO_OFFLINE_META` 表示整个 profile 的校验缓存不足，不代表本插件依赖报错里提到的插件，也不用重装它。若报 `ERR_PNPM_TRUST_DOWNGRADE`，先核对来源，不要关闭校验。
 
 退出并重开对应 DSH 实例，进入打算长期使用的工作目录。单独发送「查询本工作区对话归档状态」，要求助手报告工具的实际返回。没有工具回执时，不要假定已经安装成功或已经关闭。已有旧库请先看 [升级与维护](UPGRADE-CONSENT.md)。
 

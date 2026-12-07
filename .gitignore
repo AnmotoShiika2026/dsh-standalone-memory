@@ -3,6 +3,9 @@
 !/RELEASE.md
 !/RELEASE-v0.11.2.md
 !/AGENTS.md
+!/install-local.ps1
+!/tests/install-local.test.mjs
+!/tests/import-catalog-badge.test.mjs
 !/embedding-provider.mjs
 !/ollama-provider.mjs
 !/local-model.mjs
