@@ -55,19 +55,26 @@ class ArchiveStore {
     // Historic later replies may quote this turn. Keep their owner snapshots, but never present them to the model.
     this.db.prepare("INSERT OR IGNORE INTO archive_model_hold SELECT id FROM archive WHERE project=? AND sid=? AND userSeq>? AND role='assistant'").run(project,sid,seq);
     this.db.prepare("DELETE FROM archive WHERE project=? AND sid=? AND userSeq=? AND role='assistant'").run(project,sid,seq);}
-  turn({epoch,sid,user:u,assistant:a},admit=eligible){
-    const st=this.status();if(!st.enabled||!epoch||st.epoch!==epoch||!validSid(sid)||!u||!pos(u.seq)||!pos(u.ts)||u.ts<=st.since||u.ts>Date.now()||!admit(u.text))return 0;
-    if(this.db.prepare('SELECT 1 FROM history_floor WHERE project=? AND sid=? AND seq>=? UNION ALL SELECT 1 FROM history_denied WHERE project=? AND sid=? AND seq=? LIMIT 1').get(this.p,sid,u.seq,this.p,sid,u.seq))return 0;
+  turn({epoch,sid,user:u,assistant:a},admit=eligible,detail=false){
+    const result=(count,user,assistant='unverified')=>detail?{count,user,assistant:a?assistant:'not_attempted'}:count;
+    const st=this.status();if(!st.enabled||!epoch||st.epoch!==epoch)return result(0,'policy','policy');
+    if(!validSid(sid)||!u||!pos(u.seq)||!pos(u.ts)||u.ts>Date.now())return result(0,'unverified');
+    if(u.ts<=st.since||!admit(u.text))return result(0,'policy','policy');
+    if(this.db.prepare('SELECT 1 FROM history_floor WHERE project=? AND sid=? AND seq>=? UNION ALL SELECT 1 FROM history_denied WHERE project=? AND sid=? AND seq=? LIMIT 1').get(this.p,sid,u.seq,this.p,sid,u.seq))return result(0,'policy','policy');
     const digest=hash(u.text),prior=this.db.prepare('SELECT role,digest FROM archive WHERE project=? AND sid=? AND seq=?').get(this.p,sid,u.seq);
-    if(prior&&(prior.role!=='user'||prior.digest!==digest))return 0;
+    if(prior&&(prior.role!=='user'||prior.digest!==digest))return result(0,'unverified');
     const insert=(m,role)=>this.db.prepare('INSERT OR IGNORE INTO archive(project,id,sid,seq,userSeq,role,ts,day,text,digest) VALUES(?,?,?,?,?,?,?,?,?,?)').run(this.p,'arc-'+randomUUID(),sid,m.seq,u.seq,role,m.ts,localDay(m.ts),m.text,hash(m.text)).changes;
     // Bind the one-turn grace to a position, never a count of callbacks. Replays cannot spend it.
     this.db.prepare('UPDATE archive_reply_fence SET following=? WHERE project=? AND sid=? AND following IS NULL AND cut<?').run(u.seq,this.workspace,sid,u.seq);
-    let n=insert(u,'user');if(!a||!pos(a.seq)||a.seq<=u.seq||!pos(a.ts)||a.ts<u.ts||a.ts>Date.now()||!admit(a.text,'assistant'))return n;
-    if(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=? AND (following IS NULL OR following>=?)').get(this.workspace,sid,u.seq))return n; // A backward clock or delayed finalize is not a lineage proof.
+    const n=insert(u,'user'),user=n?'written':prior?'duplicate':'unverified';
+    if(!a||!pos(a.seq)||a.seq<=u.seq||!pos(a.ts)||a.ts<u.ts||a.ts>Date.now())return result(n,user);
+    if(!admit(a.text,'assistant'))return result(n,user,'policy');
+    if(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=? AND (following IS NULL OR following>=?)').get(this.workspace,sid,u.seq))return result(n,user,'policy'); // A backward clock or delayed finalize is not a lineage proof.
     // A committed user append licenses at most one final message. A late or
     // conflicting second final is never an opportunity to expand the archive.
-    if(!this.db.prepare("SELECT 1 FROM archive WHERE project=? AND sid=? AND userSeq=? AND role='assistant'").get(this.p,sid,u.seq))n+=insert(a,'assistant');return n;
+    const previous=this.db.prepare("SELECT seq,digest FROM archive WHERE project=? AND sid=? AND userSeq=? AND role='assistant'").get(this.p,sid,u.seq);
+    if(previous)return result(n,user,detail&&previous.seq===a.seq&&previous.digest===hash(a.text)?'duplicate':'unverified');
+    const added=insert(a,'assistant');return result(n+added,user,added?'written':'unverified');
   }
   retractReferences(sid,cut){this.db.prepare('INSERT INTO import_reference_cut_v1 VALUES(?,?,?) ON CONFLICT(workspace,sid) DO UPDATE SET cut=max(cut,excluded.cut)').run(this.workspace,sid,cut);
     this.db.prepare('DELETE FROM import_reference_v1 WHERE (project=? OR project IN (SELECT scope FROM session_domains WHERE workspace=?)) AND sid=? AND userSeq<=?').run(this.workspace,this.workspace,sid,cut);}

@@ -3,6 +3,7 @@ import fs from 'node:fs';import path from 'node:path';import os from 'node:os';i
 import {projectSelectedEvent} from './import-host.mjs';
 import isolation from './session-isolation.cjs';
 import archive from './archive-store.cjs';
+import {profileContext,profileName,sessionsService,loadedSession,isLoadedSession,sessionPersistence,sessionProjectionCache,workspaceRegistry} from './host-adapter.mjs';
 const MAX_IMPORT_EVENTS=262144,MAX_IMPORT_UNITS=32*1024*1024,PAGE=128;
 export class ImportReadLimit extends Error{}
 // Count strings without serializing them or allocating another payload-sized copy. Charge
@@ -15,12 +16,12 @@ const absHome=()=>{const h=process.env.DSH_HOME||path.join(os.homedir(),'.dsh');
 const rc=s=>fs.realpathSync.native(s);
 export const rootSession=s=>!!s&&s.id===s.header?.id&&typeof s.id==='string'&&s.id.trim()&&s.id.length<=512&&!s.header.origin&&!s.header.parentSession&&!s.header.isSeeded&&!(s.header.delegationDepth>0)&&s.inheritedEventCount===0&&path.isAbsolute(s.header.cwd??'');
 // Observe a freshly born log, not session/created alone (also emitted on restoration).
-export function profileReceipts(ctx){const profile=ctx.get('profileContext'),owner=profile?.name,profileDir=profile?.dir,dir=absHome(),file=path.join(dir,'catalog-'+hash(owner)+'.sqlite');const same=()=>typeof owner==='string'&&!!owner.trim()&&ctx.get('profileContext')?.name===owner;
+export function profileReceipts(ctx){const profile=profileContext(ctx),owner=profile?.name,profileDir=profile?.dir,dir=absHome(),file=path.join(dir,'catalog-'+hash(owner)+'.sqlite');const same=()=>typeof owner==='string'&&!!owner.trim()&&profileName(ctx)===owner;
  const dbCall=(write,fn)=>{if(!same()||!write&&!fs.existsSync(file))return; if(write)fs.mkdirSync(dir,{recursive:true,mode:0o700});const db=new DatabaseSync(file,{readOnly:!write});try{if(write)db.exec('PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,cwd TEXT NOT NULL,born INTEGER NOT NULL,title TEXT) STRICT');return fn(db);}finally{db.close();}};
  // Only the fresh import-management page may query the workspace database.
  // Persist no badge or receipt: forgetting the last reference clears it.
  const imported=(cwd,ids,globalIsolated)=>{
-  const current=ctx.get('profileContext');if(!same()||current?.dir!==profileDir)throw Error('Profile changed');
+  const current=profileContext(ctx);if(!same()||current?.dir!==profileDir)throw Error('Profile changed');
   try{if(rc(cwd)!==cwd)return [];}catch{return [];}
   const file=path.join(dir,hash([owner,cwd])+'.sqlite');if(!fs.existsSync(file))return [];
   const db=new DatabaseSync(file,{readOnly:true});try{
@@ -38,7 +39,7 @@ export function profileReceipts(ctx){const profile=ctx.get('profileContext'),own
   }finally{db.close();}
  };
  const referencePage=(cwd,id,page,globalIsolated)=>{
-   if(!same()||ctx.get('profileContext')?.dir!==profileDir||rc(cwd)!==cwd)throw Error('Reference scope changed');
+   if(!same()||profileContext(ctx)?.dir!==profileDir||rc(cwd)!==cwd)throw Error('Reference scope changed');
    const file=path.join(dir,hash([owner,cwd])+'.sqlite'),empty={items:[],page,nextPage:null};
    if(!fs.existsSync(file))return empty;
    const db=new DatabaseSync(file,{readOnly:true});try{
@@ -50,14 +51,14 @@ export function profileReceipts(ctx){const profile=ctx.get('profileContext'),own
     return archive.ArchiveStore.readReferences(db,scope,{sid:id,page});
    }finally{db.close();}
  };
- const newborn=new WeakSet();ctx.on?.('session/created',s=>{if(same()&&rootSession(s)&&ctx.sessions.get(s.id)===s&&s.seq===0)newborn.add(s);});
- ctx.on?.('session/event',(s,e)=>{if(!same()||!rootSession(s)||ctx.sessions.get(s.id)!==s||!Number.isSafeInteger(s.header.createdAt)||e?.seq!==0&&e?.type!=='session/title'||!s.isOwnSeq(e.seq))return;try{const cwd=rc(s.header.cwd),born=s.header.createdAt;dbCall(true,db=>{if(e.seq===0&&newborn.delete(s))db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?,?,NULL)').run(s.id,cwd,born);if(e.type==='session/title')db.prepare('UPDATE receipts SET title=? WHERE id=? AND cwd=? AND born=?').run(title(e.data?.title),s.id,cwd,born);});}catch{/* Catalogue failure must not interrupt a conversation. */}});
+ const newborn=new WeakSet();ctx.on?.('session/created',s=>{if(same()&&rootSession(s)&&isLoadedSession(ctx,s)&&s.seq===0)newborn.add(s);});
+ ctx.on?.('session/event',(s,e)=>{if(!same()||!rootSession(s)||!isLoadedSession(ctx,s)||!Number.isSafeInteger(s.header.createdAt)||e?.seq!==0&&e?.type!=='session/title'||!s.isOwnSeq(e.seq))return;try{const cwd=rc(s.header.cwd),born=s.header.createdAt;dbCall(true,db=>{if(e.seq===0&&newborn.delete(s))db.prepare('INSERT OR IGNORE INTO receipts VALUES(?,?,?,NULL)').run(s.id,cwd,born);if(e.type==='session/title')db.prepare('UPDATE receipts SET title=? WHERE id=? AND cwd=? AND born=?').run(title(e.data?.title),s.id,cwd,born);});}catch{/* Catalogue failure must not interrupt a conversation. */}});
  return {owner,same,imported,referencePage,all:()=>dbCall(false,db=>db.prepare('SELECT * FROM receipts').all())??[],get:id=>dbCall(false,db=>db.prepare('SELECT * FROM receipts WHERE id=?').get(id)),flags:(cwd,ids)=>{const file=path.join(dir,hash([owner,cwd])+'.sqlite');if(!same()||!fs.existsSync(file))return [];const db=new DatabaseSync(file,{readOnly:true});try{if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='isolated_session_v1'").get())return [];const q=db.prepare('SELECT 1 FROM isolated_session_v1 WHERE workspace=? AND sid=?');return ids.map(id=>!!q.get(cwd,id));}finally{db.close();}}};}
-export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,service=ctx.sessions,auth=new WeakMap();const loaded=id=>{if(!same())return null;const s=service.get(id);return rootSession(s)&&s.id===id&&ctx.sessions.get(id)===s?s:null;};
- const nativeTitle=(header,fallback)=>{try{const v=ctx.get('sessionProjectionCache')?.cachedSnapshot(header,['title'])?.values?.title;return title(v)??title(fallback);}catch{return title(fallback);}};
+export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,service=sessionsService(ctx),auth=new WeakMap();const loaded=id=>{if(!same())return null;const s=service.get(id);return rootSession(s)&&s.id===id&&loadedSession(ctx,id)===s?s:null;};
+ const nativeTitle=(header,fallback)=>{try{const v=sessionProjectionCache(ctx)?.cachedSnapshot(header,['title'])?.values?.title;return title(v)??title(fallback);}catch{return title(fallback);}};
  const liveRow=s=>{try{if(loaded(s.id)!==s)return null;const cwd=rc(s.header.cwd),receipt=receipts.get(s.id);return {id:s.id,cwd,title:nativeTitle(s.header,receipt?.cwd===cwd&&receipt.born===s.header.createdAt?receipt.title:null),loaded:true,s};}catch{return null;}};
  const match=(h,r)=>r&&h?.id===r.id&&h.createdAt===r.born&&rootSession({id:r.id,header:h,inheritedEventCount:0})&&rc(h.cwd)===r.cwd;
- const persist=()=>ctx.get('sessionPersistence');async function rows(){if(!same())throw Error('profile changed');const out=new Map();for(const s of service.list()){const row=liveRow(s);if(row)out.set(s.id,row);}const permits=new Map(receipts.all().map(r=>[r.id,r]));if(permits.size){const p=persist();if(p?.identity){const snaps=await p.list({signal:AbortSignal.timeout(10000)});if(!same()||persist()?.identity!==p.identity)throw Error('stale index');const seen=new Set();for(const snap of snaps){const id=snap.header?.id;if(out.get(id)?.loaded||service.get(id)||!permits.has(id))continue;if(seen.has(id)){out.delete(id);continue;}seen.add(id);const r=permits.get(id);try{if(snap.formatStatus==='current'&&snap.revision&&match(snap.header,r))out.set(id,{id,cwd:r.cwd,title:nativeTitle(snap.header,r.title),loaded:false,revision:snap.revision});}catch{/* Inaccessible workspace. */}}}}return [...out.values()].sort((a,b)=>a.id.localeCompare(b.id));}
+ const persist=()=>sessionPersistence(ctx);async function rows(){if(!same())throw Error('profile changed');const out=new Map();for(const s of service.list()){const row=liveRow(s);if(row)out.set(s.id,row);}const permits=new Map(receipts.all().map(r=>[r.id,r]));if(permits.size){const p=persist();if(p?.identity){const snaps=await p.list({signal:AbortSignal.timeout(10000)});if(!same()||persist()?.identity!==p.identity)throw Error('stale index');const seen=new Set();for(const snap of snaps){const id=snap.header?.id;if(out.get(id)?.loaded||service.get(id)||!permits.has(id))continue;if(seen.has(id)){out.delete(id);continue;}seen.add(id);const r=permits.get(id);try{if(snap.formatStatus==='current'&&snap.revision&&match(snap.header,r))out.set(id,{id,cwd:r.cwd,title:nativeTitle(snap.header,r.title),loaded:false,revision:snap.revision});}catch{/* Inaccessible workspace. */}}}}return [...out.values()].sort((a,b)=>a.id.localeCompare(b.id));}
  async function groups(){const m=new Map();for(const row of await rows()){const workspaceId=hash([owner,row.cwd]);if(!m.has(workspaceId))m.set(workspaceId,{workspaceId,cwd:row.cwd,sessions:[]});m.get(workspaceId).sessions.push(row);}return m;}
  // This catalogue is metadata for the two owner management pages only. Never feed
  // its rows into catalog(), select(), model tools, or a restoration/open API.
@@ -95,19 +96,19 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
   for(const snap of snaps){if(!liveIds.has(snap?.header?.id)||byId.get(snap.header.id).length>1||service.get(snap.header.id)?.header.cwd!==snap.header.cwd)add({header:snap?.header,loaded:false,snap});}
   // WorkspaceRegistry supplies registered workspaces (including zero sessions)
   // and native membership hints. A registry-only session id is not a grant.
-  let entities=[];try{const hints=await ctx.get('workspaceRegistry')?.list();if(Array.isArray(hints))entities=hints;}catch{/* Registry supplies optional display hints, not scope evidence. */}
+  let entities=[];try{const hints=await workspaceRegistry(ctx)?.list();if(Array.isArray(hints))entities=hints;}catch{/* Registry supplies optional display hints, not scope evidence. */}
   if(!same()||p?.identity!==persist()?.identity)throw Error('stale index');
   for(const entity of entities){const g=bucket(entity?.path);if(!g)continue;g.displayName=title(entity.title);const ids=entity.sessionIds;if(!Array.isArray(ids))continue;g.seen??=new Set();for(const id of ids){if(selected&&!selected.has(id)||typeof id!=='string'||!id.trim()||!id.isWellFormed()||id.length>512||g.seen.has(id))continue;g.seen.add(id);g.sessions.push({id,cwd:g.cwd,title:null,loaded:false,actionable:false,reason:'unsupported_session'});}}
   for(const g of m.values()){delete g.seen;g.sessions.sort((a,b)=>a.id.localeCompare(b.id));}return m;
  }
  // File upload writes only to a fresh host-declared target. Never use an uploaded cwd or list session logs here.
  async function fileTargets(){if(!same())throw Error('profile changed');const groups=new Map();function add(raw,name){try{if(typeof raw!=='string'||!path.isAbsolute(raw))return;const cwd=rc(raw),workspaceId=hash([owner,cwd]);groups.set(workspaceId,{workspaceId,cwd,displayName:title(name)??path.basename(cwd)??cwd});}catch{/* Path no longer exists. */}}
-  const entities=await ctx.get('workspaceRegistry')?.list();if(!same())throw Error('profile changed');for(const s of service.list())if(s?.id===s?.header?.id&&service.get(s.id)===s)add(s.header.cwd);for(const e of entities??[])add(e?.path,e?.title);return groups;}
+  const entities=await workspaceRegistry(ctx)?.list();if(!same())throw Error('profile changed');for(const s of service.list())if(s?.id===s?.header?.id&&service.get(s.id)===s)add(s.header.cwd);for(const e of entities??[])add(e?.path,e?.title);return groups;}
  // Owner-only namespace management. Rows here are keys for local plugin state, not session grants.
  async function isolationGroups({sessionIds}={}){
   if(!same())throw Error('profile changed');const p=persist(),identity=p?.identity,selected=sessionIds?new Set(sessionIds):null;
   const snaps=identity?await p.list({signal:AbortSignal.timeout(10000)}):[];
-  const registry=ctx.get('workspaceRegistry');const entities=registry?await registry.list():[];
+  const registry=workspaceRegistry(ctx);const entities=registry?await registry.list():[];
   if(!same()||persist()?.identity!==identity)throw Error('stale index');
   const groups=new Map(),locations=new Map(),invalid=new Set(),seenLogs=new Set(),paths=new Map(),headers=new Map();
   const validId=id=>typeof id==='string'&&id.trim()&&id.isWellFormed()&&id.length<=512;
@@ -123,7 +124,7 @@ export function nativeDirectory(ctx,receipts){const {owner,same}=receipts,servic
  async function workspaceTitle(cwd){
   if(!same())throw Error('profile changed');
   let entity;
-  try{entity=await ctx.get('workspaceRegistry')?.resolveByPath?.(cwd);}catch{/* Missing workspace metadata falls back to the path label. */}
+  try{entity=await workspaceRegistry(ctx)?.resolveByPath?.(cwd);}catch{/* Missing workspace metadata falls back to the path label. */}
   if(!same())throw Error('profile changed');
   return entity?.path===cwd?title(entity.title):null;
  }

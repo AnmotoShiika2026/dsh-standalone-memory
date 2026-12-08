@@ -2,6 +2,8 @@
 import fs from 'node:fs';import path from 'node:path';import policy from './auto-policy.cjs';
 import {groupedRequest,groupedOps} from './grouped-console.mjs';import {profileReceipts,nativeDirectory} from './profile-directory.mjs';
 import {catalogCache} from './catalog-cache.mjs';
+import {profileName,isLoadedSession} from './host-adapter.mjs';
+import {healthFor} from './health.mjs';
 import {validOllamaModel} from './ollama-provider.mjs';
 import {nativeUserText,nativeUserAppend} from './native-user.mjs';
 import {policyReadDenied} from './forget-host.mjs';import {consoleHistory} from './history.mjs';import {verifySemantic,rankVerified} from './semantic-host.mjs';import {verified as archiveText} from './archive-host.mjs';import {importSelected} from './import-host.mjs';
@@ -69,10 +71,16 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
  if(['history','semantic','current','search'].includes(op)&&(!str(a.query,256)||policyReadDenied(a.query)||policy.historyDirective(a.query,'request')!=='allow'))return fail('invalid_query');
  if(['archive','archiveGet','archiveForget'].includes(op)&&(!date(a.from)||!date(a.to)||a.from>a.to||a.role!==undefined&&!['assistant','user'].includes(a.role)))return fail('invalid_range');
  if(['read','correct','forget','archiveGet'].includes(op)&&!str(a.id,128)||op==='correct'&&a.summary===undefined&&a.keywords===undefined||op==='save'&&!str(a.text,16000))return fail('invalid_request');
- const profile=ctx.get('profileContext')?.name;if(!str(profile,512))return fail('unavailable');const s=await select(sessionId,op);if(!clean(s)||s.id!==sessionId)return fail('session_unavailable');const cwd=fs.realpathSync.native(s.header.cwd),startSeq=s.seq;
- const live=()=>!signal?.aborted&&ctx.get('profileContext')?.name===profile&&clean(s)&&s.seq===startSeq&&fs.realpathSync.native(s.header.cwd)===cwd&&(directory?directory.valid(s):typeof s.consoleLive==='function'?s.consoleLive():ctx.sessions.get(s.id)===s);if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');
+ const profile=profileName(ctx);if(!str(profile,512))return fail('unavailable');const s=await select(sessionId,op);if(!clean(s)||s.id!==sessionId)return fail('session_unavailable');const cwd=fs.realpathSync.native(s.header.cwd),startSeq=s.seq;
+ const live=()=>!signal?.aborted&&profileName(ctx)===profile&&clean(s)&&s.seq===startSeq&&fs.realpathSync.native(s.header.cwd)===cwd&&(directory?directory.valid(s):typeof s.consoleLive==='function'?s.consoleLive():isLoadedSession(ctx,s));if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');
+ if(op==='status'){
+   let archive;try{archive=await use(s,false,db=>status(db,config))??status(null,config);}catch{/* Unknown archive state; never substitute defaults after an error. */}
+   if(!live()||directory&&!await directory.recheck(s)||!live())return fail('stale_session');
+   const health=healthFor(ctx).snapshot(s);
+   const autoRecallEnabled=config.autoRecall!==false;
+   return ok(archive?{...archive,autoRecallEnabled,health}:{profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,autoRecallEnabled,storageUnavailable:true,health});
+ }
  const result=await use(s,writes.has(op),async db=>{if(!live())return fail('stale_session');switch(op){
- case 'status': return ok(status(db,config));
  case 'archiveOn':case 'archiveOff':db.setArchiveEnabled(op==='archiveOn');return ok(status(db,config));
  case 'archiveResume':return ok({...statusAfterResume(db,config)});
  case 'import':{const r=importSelected(s,db,getSince);return r.status==='ok'?ok(r):fail(r.status);}
@@ -90,7 +98,7 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
  case 'history':{const r=consoleHistory(s,a.query,db);return ok({...r,items:r.results});}
  case 'current':return ok({items:policy.recallAutomatic(db,a.query)});
  case 'semantic':{const budget={signal:AbortSignal.timeout(1800),left:512,units:65536},items=[];for(const id of db.semanticPool(64)){if(!live()||budget.signal.aborted)break;const hit=await verifySemantic(ctx,s,db,id,budget,live);if(hit)items.push(hit);}if(!items.length||budget.signal.aborted)return ok({items:[],status:'no_verified_candidates'});if(directory&&!await directory.recheck(s))return fail('stale_session');const r=await rankVerified(rank,a.query,items,{db,s,live,signal,isolated:config.sessionIsolation===true});if(!r.ok)return fail(r.code??'rank_unavailable');budget.signal=AbortSignal.timeout(1800);const out=[];for(const {id} of r.candidates.slice(0,2)){const before=items.find(h=>h.id===id),h=before&&await verifySemantic(ctx,s,db,id,budget,live);if(h&&h.raw===before.raw&&db.historyAllowed(h.source.sessionId,h.source.seq,h.raw)&&!budget.signal.aborted)out.push({id,text:Array.from(h.text).slice(0,120).join(''),source:h.source});}return ok({items:out,claimStatus:'candidates_only'});}
- }});if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');if(result!==undefined)return result;if(op==='status')return ok(status(null,config));if(['search','history','current','semantic','memories','archive'].includes(op))return ok({items:[],page:a.page??1,nextPage:null});return fail('not_found');
+ }});if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');if(result!==undefined)return result;if(['search','history','current','semantic','memories','archive'].includes(op))return ok({items:[],page:a.page??1,nextPage:null});return fail('not_found');
  }catch(err){return fail(err?.code==='STM_PRIVACY_BOUNDARY'?'privacy_boundary':'unavailable');}
 };}
 function statusAfterResume(db,config){const resumed=db.resumeArchiveReplies();return {...status(db,config),resumed};}

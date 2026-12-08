@@ -1,5 +1,6 @@
 import fs from 'node:fs';import {checkLongOwner,noteLongProjection} from './import-long-owner.mjs';
 import path from 'node:path';
+import {profileName,loadedSession,isLoadedSession} from './host-adapter.mjs';
 const command='确认导入本会话可见原文';
 export const isImportCommand=text=>text===command;
 const MAX_MESSAGE=65536;
@@ -128,10 +129,10 @@ export function importSelected(s,db,getSince){
 }
 export function registerImport(ctx,withStore,{enabled=false,getImportSince=()=>0}={}){
  if(enabled!==true)return;
- const claims=new WeakMap();const profile=()=>ctx.get('profileContext')?.name;
- const bound=(s,f)=>clean(s)&&ctx.sessions.get(s.id)===s&&profile()===f.profile&&fs.realpathSync.native(s.header.cwd)===f.project;
+ const claims=new WeakMap();const profile=()=>profileName(ctx);
+ const bound=(s,f)=>clean(s)&&isLoadedSession(ctx,s)&&profile()===f.profile&&fs.realpathSync.native(s.header.cwd)===f.project;
  ctx.on('agent/inbox/claimed',({agent,message,turn})=>{
-  const s=ctx.sessions.get(agent?.id);if(!s)return;const prior=claims.get(s);claims.delete(s);
+  const s=loadedSession(ctx,agent?.id);if(!s)return;const prior=claims.get(s);claims.delete(s);
   if(!clean(s)||!Number.isSafeInteger(turn)||!profile())return;
   const f={turn,grant:false};claims.set(s,f);
   if(prior?.turn===turn||!isImportCommand(user(message)))return;
@@ -147,7 +148,7 @@ export function registerImport(ctx,withStore,{enabled=false,getImportSince=()=>0
   }catch{f.grant=false;}
  });
  ctx.tools.register({name:'stm_import_session',description:'Only on the owner’s current exact command 确认导入本会话可见原文, call {} to import the permitted visible archive of this original session. No session selector. Report referenceCount as newly imported references; these are not original quotes, memories or permissions.',parameters:{type:'object',properties:{},additionalProperties:false},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute(args,exec){
-  try{const s=ctx.sessions.get(exec?.agent?.id),f=claims.get(s),e=f?.seq===undefined?null:own(s,f.seq);
+  try{const s=loadedSession(ctx,exec?.agent?.id),f=claims.get(s),e=f?.seq===undefined?null:own(s,f.seq);
    if(!exact(args)||Array.isArray(args)||!f?.grant||!bound(s,f)||f.agent!==exec.agent||exec.signal?.aborted||!e||!native(e)||e.type!=='user/message'||e.data.id!==f.id||!isImportCommand(user(e.data)))return JSON.stringify(denied());
    if(!f.epoch)return JSON.stringify({status:'disabled'});
    const boundary=getImportSince();if(!Number.isSafeInteger(boundary)||boundary<0)return JSON.stringify({status:'disabled'});

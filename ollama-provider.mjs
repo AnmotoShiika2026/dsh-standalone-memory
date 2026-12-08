@@ -1,24 +1,32 @@
-// Plain HTTP to numeric loopback only. Ignore proxy environment and global fetch dispatchers.
-import {request as httpRequest} from 'node:http';
-import {Readable} from 'node:stream';
+// Plain HTTP to numeric loopback only. The request path is the shared no-WASM
+// transport, which ignores proxy environment and global fetch dispatchers.
+import {request as transportRequest,disposeBody} from './transport.mjs';
 const base='http://127.0.0.1:11434';
 const fail=()=>{throw Error('ollama_unavailable');};
 export const validOllamaModel=m=>typeof m==='string'&&m.length<=128&&/^(?:[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/u.test(m)&&!m.includes('cloud')&&!m.startsWith('localhost/')&&!m.includes('..');
 const full=m=>m.includes(':')?m:m+':latest';
-function loopback(url,{method,body,headers,signal}){return new Promise((resolve,reject)=>{
- const req=httpRequest(url,{method,headers,signal,agent:false,proxyEnv:{}},res=>resolve({ok:res.statusCode>=200&&res.statusCode<300,headers:new Headers(res.headers),body:Readable.toWeb(res)}));
- req.on('error',reject);req.end(body);
-});}
+// `allowHttp` is the only relaxation: the destination is fixed to numeric
+// loopback below, so nothing else can be reached through this entry point.
+function loopback(url,{method,body,headers,signal}){
+ const target=new URL(url);
+ if(target.origin!==base)fail();
+ return transportRequest(target,{method,headers,body,signal,allowHttp:true});
+}
 function bounded(ms,signal){const deadline=AbortSignal.timeout(ms);return signal?AbortSignal.any([deadline,signal]):deadline;}
 function proxy(meta){return !meta||typeof meta!=='object'||Object.entries(meta).some(([k,v])=>/^(?:remote|cloud)(?:_|[A-Z]|$)/u.test(k)&&!!v);}
 function installed(row){return !proxy(row)&&!proxy(row.details)&&row.details.format==='gguf'&&Number.isSafeInteger(row.size)&&row.size>0&&typeof row.digest==='string'&&/^(?:sha256:)?[a-f0-9]{64}$/u.test(row.digest)&&validOllamaModel(row.name)&&row.name===row.model;}
+async function* chunks(body){
+ if(typeof body?.getReader==='function'){const reader=body.getReader();try{for(;;){const {done,value}=await reader.read();if(done)return;yield value;}}finally{reader.releaseLock();}}
+ else for await(const value of body)yield value;
+}
 export function createOllama(request=loopback){
  async function json(path,data,signal,cap){signal.throwIfAborted();const body=data===null?undefined:JSON.stringify(data);if(body&&Buffer.byteLength(body)>128*1024)fail();
   const res=await request(base+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},body,signal,redirect:'error',credentials:'omit'});
-  if(!res.ok||res.redirected||!res.body||Number(res.headers.get('content-length'))>cap){void res.body?.cancel().catch(()=>{});fail();}
-  const reader=res.body.getReader(),chunks=[];let bytes=0;
-  try{for(;;){signal.throwIfAborted();const {done,value}=await reader.read();if(done)break;if((bytes+=value.length)>cap){void reader.cancel().catch(()=>{});fail();}chunks.push(value);}signal.throwIfAborted();}finally{reader.releaseLock();}
-  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)));
+  if(!res.ok||res.redirected||!res.body||Number(res.headers.get('content-length'))>cap){disposeBody(res.body);fail();}
+  const parts=[];let bytes=0;
+  for await(const value of chunks(res.body)){signal.throwIfAborted();if((bytes+=value.length)>cap){disposeBody(res.body);fail();}parts.push(value);}
+  signal.throwIfAborted();
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts.map(p=>Buffer.isBuffer(p)?p:Buffer.from(p)),bytes)));
  }
  async function tags(signal){const {models}=await json('/api/tags',null,signal,1024*1024);if(!Array.isArray(models)||models.length>2048)fail();return models;}
  async function localModel(name,signal){

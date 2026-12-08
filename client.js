@@ -84,6 +84,30 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       for(const [key,label,on,off] of [['enabled','工作区归档','已开启','已关闭'],['profileEnabled','归档总开关','已开启','已关闭'],['assistantGuarded','后续助手回复','暂停归档','未单独暂停归档'],['importEnabled','旧会话导入','已允许','未允许'],['isolated','记忆范围','仅本会话','同一工作区共享']]){
         if(typeof d[key]==='boolean')lines.push(label+'：'+(d[key]?on:off));else missing=true;
       }
+      if(op==='status'){
+        if(typeof d.autoRecallEnabled==='boolean')lines.push('自动召回开关：'+(d.autoRecallEnabled?'已开启':'已关闭'));
+        if(d.storageUnavailable===true)lines.push('归档存储暂不可读；工作区开关与助手回复状态未能核实。');
+        const outcomes={ok:'成功',disabled:'功能关闭',policy:'按规则跳过',no_match:'未匹配',no_attempt:'未尝试',error:'执行失败',partial:'未完成核验'};
+        if(d.health?.version===1){
+          lines.push('运行健康：仅统计当前会话在本次宿主运行中的观察，不代表历史归档完整。');
+          const writes={written:'已写入',policy:'按规则跳过',duplicate:'重复，无须写入',unverified:'无法核实'};
+          const reports=[['user','用户原话'],['assistant','助手回复']];
+          const validWrites=d.health.archiveWrites&&reports.every(([role])=>Object.keys(writes).every(k=>count(d.health.archiveWrites[role]?.[k])));
+          if(validWrites){
+            for(const [role,label] of reports){
+              const stats=d.health.archiveWrites[role];
+              const parts=Object.entries(writes).filter(([k])=>stats[k]>0).map(([k,name])=>name+' '+stats[k]);
+              lines.push(label+'：'+(parts.length?parts.join('；'):'尚无观察记录'));
+            }
+          }
+          for(const [area,label] of (validWrites?[['recall','自动召回']]:[['archive','归档'],['recall','自动召回']])){
+            const stats=d.health.areas?.[area];
+            if(!stats||!Object.keys(outcomes).every(k=>count(stats[k]))){missing=true;continue;}
+            const parts=Object.entries(outcomes).filter(([k])=>stats[k]>0).map(([k,name])=>name+' '+stats[k]);
+            lines.push(label+'：'+(parts.length?parts.join('；'):'尚无观察记录'));
+          }
+        }else lines.push('未收到运行健康数据。');
+      }
       if(op==='archiveResume'){if(d.resumed===true)lines.push('已恢复后续助手回复归档，不补录旧回复。');else if(d.resumed===false)lines.push('本次没有恢复归档，请核对以上状态。');else missing=true;}
       if(!lines.length)return [uncertain];if(missing)lines.push(partial);return lines;
     }
@@ -159,7 +183,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','将所选旧会话的可读内容存为后导入记录。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.19.3'},'v0.19.3')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.20.0'},'v0.20.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`
@@ -483,6 +507,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       }finally{if(current()){activation.current=null;setBusy(false);}}
     }
     return h('fieldset',{disabled:busy||locked||!saved.writable,style:panelStyle},h('legend',null,'语义检索模型'),h('label',null,'模型来源 ',h('select',{value:provider||'invalid',onChange:e=>{const p=e.target.value;update(p==='ollama'?{provider:p,model:'bge-m3'}:p==='local'?{provider:p,model:'bpemb/zh-wiki-10k-50d'}:{provider:p});}},!['none','local','ollama','openai'].includes(provider)&&h('option',{value:'invalid'},'配置无效，请重新选择'),h('option',{value:'none'},'未配置（沿用内置检索）'),h('option',{value:'local'},'本机直接运行（中文优先）'),h('option',{value:'ollama'},'本机 Ollama'),h('option',{value:'openai'},'云端 · OpenAI 兼容'))),
+      h('p',null,'内置检索无需联网。另选模型只影响语义检索，不改变归档、按日期回查或自动召回。已安装的本机直接运行模型也可离线使用。'),
       local&&h('div',null,h('p',null,'中文建议选 BPEmb 中文子词模型。Potion 2M 和 4M 适用于英文。安装后均可在本机 CPU 离线运行。'),h('label',null,'选择本地模型 ',h('select',{value:model,onChange:e=>update({provider,model:e.target.value})},h('option',{value:''},'请选择…'),...models.map(x=>h('option',{key:x.model,value:x.model},x.model,chineseDirectModels.has(x.model)?'（中文，约 '+chineseDirectModels.get(x.model)+'）':'',x.installed?'（已安装）':'（未安装）')))),selected&&h('div',null,
         h('p',null,chineseDirectModels.has(model)?'来源 bpemb.h-its.org，下载约 '+chineseDirectModels.get(model):'来源 hf-mirror.com，下载约 '+(model==='minishlab/potion-base-2M'?'8.2 MB':'15.8 MB'),'。',selected.installed?'模型已安装，可以直接启用。':'点击后将下载并校验文件，通过后在当前 profile 启用。'),
         h('button',{type:'button',onClick:activateDirect,disabled:selected.installed&&saved.vectorConfig===encoded},selected.installed?(saved.vectorConfig===encoded?'已启用':'启用此模型'):'下载并启用'))),

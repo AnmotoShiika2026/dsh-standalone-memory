@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {optionalProfileContext} from './host-adapter.mjs';
 const LIMIT=2*1024*1024,TTL=7*86400000;
 const text=(s,n)=>typeof s==='string'&&s.length<=n&&s.isWellFormed()&&!/[\x00-\x1f\x7f]/u.test(s);
 function project(rows,native){
@@ -15,8 +16,8 @@ function project(rows,native){
  });
 }
 export function catalogCache(ctx){
- const pc=ctx.get?.('profileContext'),owner=pc?.name,root=pc?.dir;
- const valid=()=>{const current=ctx.get?.('profileContext');return text(owner,256)&&owner.trim()&&current?.name===owner&&current.dir===root&&typeof root==='string'&&path.resolve(root)===root&&fs.realpathSync.native(root)===root;};
+ const pc=optionalProfileContext(ctx),owner=pc?.name,root=pc?.dir;
+ const valid=()=>{const current=optionalProfileContext(ctx);return text(owner,256)&&owner.trim()&&current?.name===owner&&current.dir===root&&typeof root==='string'&&path.resolve(root)===root&&fs.realpathSync.native(root)===root;};
  const token=()=>createHash('sha256').update(JSON.stringify([owner,root])).digest('hex');
  const file=()=>path.join(root,'.standalone-memory-directory-'+token()+'.json');
  let last='',written=0;

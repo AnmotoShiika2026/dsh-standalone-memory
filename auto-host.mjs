@@ -1,6 +1,8 @@
 import {nativeUserText,timeSnapshot} from './native-user.mjs';
 import policy from './auto-policy.cjs';
+import {loadedSession} from './host-adapter.mjs';
 import forgetRules from './curated-forget.cjs';
+import {healthFor} from './health.mjs';
 // Exact native envelope observed in headless: runtime-context, tool and scheduler messages are not user input.
 function userText(m){
  const raw=nativeUserText(m);return raw!==null&&raw.length<=16000&&!/<(?:system-reminder|untrusted-memory)|\[model changed:|^Agent .* sent a message:/i.test(raw)?raw:null;
@@ -14,8 +16,11 @@ function ancillaryAppend(e){
 }
 export function registerAutomatic(ctx,config,useDB,isManagement=()=>false){
  const capture=config.autoCapture!==false,recall=config.autoRecall!==false;
- const claims=new WeakMap();
- const sessionOf=a=>a&&ctx.sessions.get(a.id);
+  // Recall counters only (archive counters live in archive-host). Fixed enums,
+  // per session instance; capture is not archive or recall and is never counted.
+  const health=healthFor(ctx),mark=(s,outcome,code)=>health.record(s,'recall',outcome,code);
+ const claims=new WeakMap(),counted=new WeakMap();
+ const sessionOf=a=>a&&loadedSession(ctx,a.id);
  const eligible=s=>s&&!s.header?.parentSession&&!s.header?.origin;
  const warn=(where)=>ctx.logger?.warn?.('standalone-memory: automatic '+where+' unavailable; continuing without memory');
  ctx.on('agent/inbox/claimed',({agent,message,turn})=>{
@@ -96,10 +101,19 @@ export function registerAutomatic(ctx,config,useDB,isManagement=()=>false){
    if(!p.messages.length&&!admitted.length&&frames.get(s)?.turn===p.turn)return decision;
    frames.delete(s);
    const f=claims.get(s),m=admitted[0],q=userText(m);
-   if(!q||p.messages.length!==1||admitted.length!==1||p.messages[0].id!==m.id||userText(p.messages[0])!==q||f?.turn!==p.turn||f.items.get(m.id)!==q||q.length>256||policy.historyDirective(policy.selfOnlyActivity(q) ? policy.selfOnlyActivity(q)+'的材料包还没配好，我平常会拿哪种线？' : q,'request')!=='allow')return decision;
+   // Attribution before observation: mismatched, foreign or non-native messages
+   // are never counted. Only a genuine, current admission is one recall attempt.
+   if(!q||p.messages.length!==1||admitted.length!==1||p.messages[0].id!==m.id||userText(p.messages[0])!==q||f?.turn!==p.turn||f.items.get(m.id)!==q)return decision;
+   // Telemetry only: one count per (turn,message) while repeated pre-steps for
+   // the same admission must still run the baseline lookup and frame handling.
+   const attempt=()=>{const seen=counted.get(s);if(seen?.turn===p.turn&&seen.id===m.id)return false;counted.set(s,{turn:p.turn,id:m.id});return true;};
+   if(q.length>256){if(attempt())mark(s,'no_attempt');return decision;}
+   if(policy.historyDirective(policy.selfOnlyActivity(q) ? policy.selfOnlyActivity(q)+'的材料包还没配好，我平常会拿哪种线？' : q,'request')!=='allow'){if(attempt())mark(s,'policy');return decision;}
    try{const rows=lookup(s,q);if(rows.length){const {missing,hinted}=inspect(s,rows);
      if(missing.length)frames.set(s,{agent:p.agent,turn:p.turn,q,id:m.id,hint:!hinted});
-   }}catch{warn('recall');}
+     if(attempt())mark(s,'ok');
+   }else if(attempt())mark(s,'no_match');
+   }catch(error){if(attempt())health.failure(s,'recall',error);warn('recall');}
    return decision;
  });
  ctx.systemPrompt.context({name:section,order:950,interpolate:false,text:({scope})=>{const f=frames.get(sessionOf(scope));return f?.agent===scope&&f?.hint?actionHint:''}});

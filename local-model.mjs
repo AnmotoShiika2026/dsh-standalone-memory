@@ -6,6 +6,10 @@ const inflate=promisify(gunzip);
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+// Downloads run on the no-WASM transport so installs work under `--jitless`.
+// `send` is injectable only so tests stay hermetic; production always uses the
+// real transport and there is no UI or config path that replaces it.
+import {request,disposeBody} from './transport.mjs';
 
 const tokenizer=['tokenizer.json',683666,'e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50'];
 const registry=new Map([
@@ -44,28 +48,34 @@ async function readFile(dir,[name,size,sha]){
   return verify(buf,size,sha);
  }finally{await h.close();}
 }
-async function download(url,[,size,sha],signal,hosts){
+// Dispose a response body on every failure path; a locked or already-finished
+// body must not turn the original error into an unhandled rejection.
+async function discard(res){try{await disposeBody(res.body);}catch{}}
+async function download(url,[,size,sha],signal,hosts,send=request){
  for(let i=0;i<5;i++){
   if(url.protocol!=='https:'||url.port||url.username||url.password||!hosts.has(url.hostname))fail('download_endpoint');
-  const res=await fetch(url,{signal,redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer'});
-  if([301,302,303,307,308].includes(res.status)){await res.body?.cancel();const loc=res.headers.get('location');if(!loc)fail('download_endpoint');url=new URL(loc,url);continue;}
-  if(res.status!==200||res.redirected||!res.body||Number(res.headers.get('content-length'))>size){await res.body?.cancel();fail('download_failed');}
+  const res=await send(url,{signal,redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',maxResponseBytes:size});
+  if([301,302,303,307,308].includes(res.status)){await discard(res);const loc=res.headers.get('location');if(!loc)fail('download_endpoint');url=new URL(loc,url);continue;}
+  // The transport decodes a declared Content-Encoding, so content-length only
+  // bounds the compressed size; the decoded stream is capped again below.
+  if(res.status!==200||res.redirected||!res.body||Number(res.headers.get('content-length'))>size){await discard(res);fail('download_failed');}
   const buf=Buffer.allocUnsafe(size);let n=0;
-  for await(const chunk of res.body){if(n+chunk.length>size)fail('model_integrity');buf.set(chunk,n);n+=chunk.length;}
+  try{for await(const chunk of res.body){if(n+chunk.length>size)fail('model_integrity');buf.set(chunk,n);n+=chunk.length;}}catch(e){await discard(res);throw e;}
   if(n!==size)fail('model_integrity');return verify(buf,size,sha);
  }
  fail('download_endpoint');
 }
 // The larger HITS file supports byte ranges. Limit concurrency and verify both
 // each returned interval and the digest of the complete reassembled file.
-async function downloadLarge(url,[,size,sha],signal){
+async function downloadLarge(url,[,size,sha],signal,send=request){
  const result=Buffer.allocUnsafe(size),chunkSize=1024*1024,stop=new AbortController();
  const bounded=AbortSignal.any([signal,stop.signal]);let next=0;
  async function worker(){
   while(next<size){const start=next,end=Math.min(size,start+chunkSize)-1;next=end+1;
-   const res=await fetch(url,{signal:bounded,redirect:'error',credentials:'omit',headers:{range:`bytes=${start}-${end}`}});
-   if(res.status!==206||!res.body||res.headers.get('content-range')!==`bytes ${start}-${end}/${size}`){await res.body?.cancel();fail('download_range');}
-   let offset=start;for await(const part of res.body){if(offset+part.length>end+1)fail('download_range');result.set(part,offset);offset+=part.length;}
+   const res=await send(url,{signal:bounded,redirect:'error',credentials:'omit',headers:{range:`bytes=${start}-${end}`},maxResponseBytes:chunkSize});
+   if(res.status!==206||!res.body||res.headers.get('content-range')!==`bytes ${start}-${end}/${size}`){await discard(res);fail('download_range');}
+   let offset=start;
+   try{for await(const part of res.body){if(offset+part.length>end+1)fail('download_range');result.set(part,offset);offset+=part.length;}}catch(e){await discard(res);throw e;}
    if(offset!==end+1)fail('download_range');
   }
  }
@@ -76,7 +86,7 @@ export async function listLocalModels({root}={}){
  const items=[];for(const model of LOCAL_MODELS){const s=spec(model);let installed=false;try{await directory(root);await validateDir(path.join(root,s.dir),s);installed=true;}catch{}items.push({model,installed});}return items;
 }
 let installing=false;
-export async function installLocalModel(model,{root,confirm=false,signal}={}){
+export async function installLocalModel(model,{root,confirm=false,signal,send=request}={}){
  if(confirm!==true)return {ok:false,code:'confirmation_required'};
  if(installing)return {ok:false,code:'install_busy'};installing=true;let stage;
  try{
@@ -86,7 +96,7 @@ export async function installLocalModel(model,{root,confirm=false,signal}={}){
   try{await fs.lstat(final);await validateDir(final,s);return {ok:true,model};}catch(e){if(e.code!=='ENOENT')throw e;}
   stage=await fs.mkdtemp(path.join(root,'.install-'));
   for(const f of s.files){const url=new URL(s.rows?`https://bpemb.h-its.org/zh/${f[0]}`:`https://hf-mirror.com/${model}/resolve/${s.rev}/${f[0]}?download=true`);
-   const buf=model===zhLarge&&f===s.files[1]?await downloadLarge(url,f,bounded):await download(url,f,bounded,s.rows?new Set(['bpemb.h-its.org']):allowed);await fs.writeFile(path.join(stage,f[0]),buf,{flag:'wx',mode:0o600});}
+   const buf=model===zhLarge&&f===s.files[1]?await downloadLarge(url,f,bounded,send):await download(url,f,bounded,s.rows?new Set(['bpemb.h-its.org']):allowed,send);await fs.writeFile(path.join(stage,f[0]),buf,{flag:'wx',mode:0o600});}
   bounded.throwIfAborted();await fs.rename(stage,final);stage=undefined;return {ok:true,model};
  }catch{return {ok:false,code:'model_install_failed'};}finally{try{if(stage)await fs.rm(stage,{recursive:true,force:true});}finally{installing=false;}}
 }

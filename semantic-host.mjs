@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import policy from './auto-policy.cjs';
+import {loadedSession,isLoadedSession,optionalSessionPersistence} from './host-adapter.mjs';
 import {egressDenied} from './embedding-provider.mjs';
 import engine from './semantic.cjs';
 import {policyReadDenied} from './forget-host.mjs';
@@ -28,14 +29,14 @@ const empty=status=>({status,scope:'permitted_curated_current_workspace',claimSt
 // Only open a permit-bearing source id from a curated row. Scan the bounded tail
 // for withdrawals, in a stable revision, without walking session directories.
 async function cold(ctx,s,db,p,budget,live){
- const svc=ctx.get?.('sessionPersistence'),sid=p.sessionId,signal=budget.signal;
+ const svc=optionalSessionPersistence(ctx),sid=p.sessionId,signal=budget.signal;
  if(!svc?.identity||!live()||signal.aborted||budget.left<=0)return;
  const project=fs.realpathSync.native(s.header.cwd),same=h=>h?.id===sid&&!h.origin&&!h.parentSession&&!h.isSeeded&&path.isAbsolute(h.cwd??'')&&fs.realpathSync.native(h.cwd)===project;
  const snap=await svc.stat(sid,{signal});if(!snap?.revision||snap.formatStatus==='migration-required'||!same(snap.header))return;
  const h=await svc.open(sid,'read',{signal});let first;try{if(h.id!==sid||h.access!=='read'||h.inheritedEventCount!==0||!same(h.header))return;
  for(let i=p.seq;;){if(!live()||signal.aborted||budget.left<=0)return;const n=Math.min(budget.left,32),{events}=await h.read(i,n,{signal});if(!Array.isArray(events)||events.length>n)return;budget.left-=Math.max(1,events.length);
  for(const e of events){if(e?.seq!==i++)return;if(!first)first=e;if(e.type!=='user/message'||e.data?.source?.kind!=='user')continue;const raw=plain(e.data);if(!native(e)||!raw||raw.length>16000||(budget.units-=raw.length)<0)return;if(e.seq>p.seq&&policy.historyDirective(raw)==='retract'&&!db.resolvedWithdrawal(sid,e.seq,raw))return;}if(events.length<n)break;}
- }finally{await h.close();}const after=await svc.stat(sid,{signal});if(live()&&!signal.aborted&&ctx.get?.('sessionPersistence')?.identity===svc.identity&&after?.revision===snap.revision&&same(after.header))return first;
+ }finally{await h.close();}const after=await svc.stat(sid,{signal});if(live()&&!signal.aborted&&optionalSessionPersistence(ctx)?.identity===svc.identity&&after?.revision===snap.revision&&same(after.header))return first;
 }
 function snapshot(db,id){const r=db.read(id,0,256),[hit]=db.automaticEvidenceRow(id);if(hit?.summary&&hit.state==='active'&&(!hit.expires||hit.expires>Date.now())&&r?.state==='active'&&r.claimStatus!=='disputed'&&r.nextOffset===null&&r.text.startsWith(hit.summary)&&r.source?.kind==='host-user-quote')return r;}
 export async function verifySemantic(ctx,s,db,id,budget,live){
@@ -46,12 +47,12 @@ export async function verifySemantic(ctx,s,db,id,budget,live){
 }
 export function registerSemantic(ctx,withStore,getProfile,rank=engine.semanticCandidates,isolated=false){
  const frames=new WeakMap();
- ctx.on('agent/inbox/claimed',({agent,message,turn})=>{const s=ctx.sessions.get(agent.id);if(!eligible(s))return;frames.delete(s);const raw=plain(message),query=semanticRequest(raw);if(query)frames.set(s,{raw,query,id:message.id,turn});});
+ ctx.on('agent/inbox/claimed',({agent,message,turn})=>{const s=loadedSession(ctx,agent.id);if(!eligible(s))return;frames.delete(s);const raw=plain(message),query=semanticRequest(raw);if(query)frames.set(s,{raw,query,id:message.id,turn});});
  ctx.on('session/event',(s,e)=>{const f=frames.get(s);if(!f)return;if(e.type==='turn/end'||(e.type==='turn/start'&&f.turn!==e.data.turn)){frames.delete(s);return;}if(e.type!=='user/message'||e.data?.source?.kind!=='user')return;if(f.seq===undefined&&native(e)&&s.isOwnSeq(e.seq)&&e.data.id===f.id&&plain(e.data)===f.raw)f.seq=e.seq;else frames.delete(s);});
  ctx.tools.register({name:'stm_semantic',description:'Only on an explicit current-project semantic search, e.g. 请在本项目语义检索：问题. Return up to two untrusted candidate quotations, never a current value. No arguments.',parameters:{type:'object',properties:{},additionalProperties:false,required:[]},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},async execute(args,exec){
  if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).length)throw Error('stm_semantic takes no arguments');
- try{const s=ctx.sessions.get(exec?.agent?.id),f=frames.get(s),profile=getProfile();if(!eligible(s)||s.id!==exec.agent.id||f?.seq===undefined||f.used||typeof profile!=='string'||!profile.trim())return JSON.stringify(empty('not_requested'));
- const workspace=fs.realpathSync.native(s.header.cwd);const live=()=>{const e=s.eventAt(f.seq);return !exec.signal?.aborted&&ctx.sessions.get(s.id)===s&&frames.get(s)===f&&getProfile()===profile&&fs.realpathSync.native(s.header.cwd)===workspace&&s.isOwnSeq(f.seq)&&native(e)&&e.data.id===f.id&&plain(e.data)===f.raw;};
+ try{const s=loadedSession(ctx,exec?.agent?.id),f=frames.get(s),profile=getProfile();if(!eligible(s)||s.id!==exec.agent.id||f?.seq===undefined||f.used||typeof profile!=='string'||!profile.trim())return JSON.stringify(empty('not_requested'));
+ const workspace=fs.realpathSync.native(s.header.cwd);const live=()=>{const e=s.eventAt(f.seq);return !exec.signal?.aborted&&isLoadedSession(ctx,s)&&frames.get(s)===f&&getProfile()===profile&&fs.realpathSync.native(s.header.cwd)===workspace&&s.isOwnSeq(f.seq)&&native(e)&&e.data.id===f.id&&plain(e.data)===f.raw;};
  if(!live())return JSON.stringify(empty('not_requested'));f.used=true;
  const deadline=AbortSignal.timeout(1800),budget={left:512,units:65536,signal:exec.signal?AbortSignal.any([exec.signal,deadline]):deadline};
  const rows=await withStore(s,async db=>{const items=[];for(const id of db.semanticPool(64)){if(!live()||budget.signal.aborted)break;const r=await verifySemantic(ctx,s,db,id,budget,live);if(r)items.push(r);}return items;})??[];

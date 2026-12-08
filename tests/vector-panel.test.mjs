@@ -43,6 +43,11 @@ function directPanel({installed=false,install,request,vectorConfig=''}) {
   function controls(){cursor=0;const nodes=flat(render(props));for(const fn of effects.splice(0)){const cleanup=fn();if(cleanup)cleanups.push(cleanup);}return nodes;}
   return {async open(){controls().find(n=>n.type==='select').props.onChange({target:{value:'local'}});controls();await new Promise(resolve=>setImmediate(resolve));},controls,unmount(){cleanups.forEach(cleanup=>cleanup());},button(){return controls().find(n=>n.type==='button'&&n.children.includes(installed?'启用此模型':'下载并启用'));}};
 }
+test('model panel explains offline defaults without triggering model I/O',()=>{
+  const panel=directPanel({request:assert.fail,install:assert.fail});
+  const note=panel.controls().find(n=>n.type==='p'&&n.children.join('').startsWith('内置检索无需联网。'));
+  assert.match(note?.children.join('')??'',/只影响语义检索，不改变归档、按日期回查或自动召回/);
+});
 test('settings panel reads a single initial BOM without accepting a double one',()=>{
   for(const [prefix,expected] of [['\uFEFF','ollama'],['\uFEFF\uFEFF','invalid']]){
     const panel=directPanel({vectorConfig:prefix+JSON.stringify({provider:'ollama',model:'bge-m3'}),request:assert.fail,install:assert.fail});

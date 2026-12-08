@@ -1,6 +1,8 @@
 // Only trusted host configuration selects a destination. No document or vector cache.
 import {LOCAL_MODELS} from './local-model.mjs';
 import {validOllamaModel} from './ollama-provider.mjs';
+// The no-WASM transport is the default so cloud embedding needs no global fetch.
+import {request as transportRequest} from './transport.mjs';
 const invalid = () => { throw Error('invalid_vector_config'); };
 const fail = code => ({ok:false,code,candidates:[]});
 const well = (s,n) => typeof s==='string' && s.length<=n && s.isWellFormed() && !!s.trim();
@@ -23,12 +25,25 @@ export function validateEmbeddingConfig(value){
 // Refuse common explicit restrictions even within otherwise valid lookup text.
 export const egressDenied = text => /(?:不(?:要|得|许|准|能|可以)?|别|禁止|拒绝|切勿|不能|不想).{0,12}(?:联网|上网|外发|出站|外传|外送|上传|云端|外部|第三方)|(?:仅|只)(?:限|在|用|允许)?本地|(?:offline[ -]only|local[ -]only|no (?:network|cloud|upload)|(?:do not|don't|don’t|never)\s+(?:.{0,20}\s)?(?:send|upload|transmit|use cloud|go online))/iu.test(text);
 const maxResponse=8*1024*1024, timeoutMs=15000;
+// A response body may be a fetch ReadableStream or the transport's byte body;
+// both expose an async iterator or a reader. Cancelling is best-effort.
+async function* bodyChunks(body){
+  if(typeof body.getReader==='function'){
+    const reader=body.getReader();
+    try{for(;;){const {value,done}=await reader.read();if(done)return;yield value;}}
+    finally{reader.releaseLock();}
+  }else for await(const value of body)yield value;
+}
+function cancelBody(body){try{return Promise.resolve(body?.cancel?.()).catch(()=>{});}catch{return Promise.resolve();}}
 async function readJson(res,signal){
-  if(!res.ok||res.redirected||Number(res.headers.get('content-length'))>maxResponse||!res.body){void res.body?.cancel().catch(()=>{});throw Error();}
-  const reader=res.body.getReader(),chunks=[];let n=0;
-  try{for(;;){signal.throwIfAborted();const {value,done}=await reader.read();if(done)break;n+=value.byteLength;if(n>maxResponse){void reader.cancel().catch(()=>{});throw Error();}chunks.push(value);}}
-  finally{reader.releaseLock();}
-  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,n)));
+  if(!res.ok||res.redirected||Number(res.headers.get('content-length'))>maxResponse||!res.body){void cancelBody(res.body);throw Error();}
+  const chunks=[];let n=0;
+  for await(const value of bodyChunks(res.body)){
+    signal.throwIfAborted();n+=value.length;
+    if(n>maxResponse){void cancelBody(res.body);throw Error();}
+    chunks.push(value);
+  }
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks.map(c=>Buffer.isBuffer(c)?c:Buffer.from(c)),n)));
 }
 function ordered(data,count){
   if(!Array.isArray(data?.data)||data.data.length!==count)throw Error();
@@ -41,7 +56,7 @@ function cosine(vec,rows,limit){
   const normalized=vec.map(v=>{if(!Array.isArray(v)||v.length!==d||!v.every(Number.isFinite))throw Error();const norm=Math.hypot(...v);if(!Number.isFinite(norm)||!norm)throw Error();return v.map(x=>x/norm);});
   const q=normalized[0];return rows.map(({id},i)=>({id,score:normalized[i+1].reduce((s,v,j)=>s+v*q[j],0)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,limit);
 }
-export function createEmbeddingRank(getConfig,builtin,{fetch:request=globalThis.fetch,getKey=()=>process.env.DSH_MEMORY_EMBEDDING_API_KEY,localEmbed,ollama}={}){
+export function createEmbeddingRank(getConfig,builtin,{fetch:request=transportRequest,getKey=()=>process.env.DSH_MEMORY_EMBEDDING_API_KEY,localEmbed,ollama}={}){
   let inFlight=0;
   return async function rank(query,rows,options={}){
     let cfg;try{cfg=validateEmbeddingConfig(getConfig());}catch{return fail('invalid_vector_config');}

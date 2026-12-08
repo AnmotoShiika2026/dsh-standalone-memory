@@ -622,11 +622,12 @@ class Store {
     return this.#tx(()=>{if(this.#db.prepare('SELECT 1 FROM history_denied WHERE project=? AND sid=? AND seq=?').get(this.#project,sid,seq))return false;
       this.#denyEvent(sid,seq,ts);return true;});
   }
-  archiveTurn(t){return this.#tx(()=>{
+  archiveTurn(t,{detail=false}={}){return this.#tx(()=>{
+    const skipped=()=>detail?{count:0,user:'policy',assistant:t.assistant?'policy':'not_attempted'}:0;
     if(t.user&&typeof t.user.text==='string'&&require('./auto-policy.cjs').historyDirective(t.user.text,'archive')!=='allow'){
-      this.archiveVeto({sid:t.sid,...t.user});return 0;
-    }if(t.user&&this.#validPosition(t.sid,t.user.seq)&&this.#behindFloor(t.sid,t.user.seq))return 0;
-    return this.#archive.turn(t);
+      this.archiveVeto({sid:t.sid,...t.user});return skipped();
+    }if(t.user&&this.#validPosition(t.sid,t.user.seq)&&this.#behindFloor(t.sid,t.user.seq))return skipped();
+    return this.#archive.turn(t,undefined,detail);
   });}
   wipeProject(){return this.#tx(()=>{
     // Keep only non-content fences. Removing a grant alone would permit a

@@ -1,6 +1,7 @@
 export {Config} from './settings-host.mjs';
 import {nativeUserText,nativeUserAppend} from './native-user.mjs';
 import {readStartupConfig} from './settings-host.mjs';
+import {settingsService,profileContext,profileName,loadedSession,isLoadedSession,sessionPersistence} from './host-adapter.mjs';
 import selector from './profile-assets.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,14 +57,14 @@ export function sourceFor(session, quote) {
   return match;
 }
 function context(ctx,exec,verifiedConsoleSession){
-  const session=verifiedConsoleSession??(exec?.agent?.id && ctx.sessions.get(exec.agent.id));
+  const session=verifiedConsoleSession??(exec?.agent?.id && loadedSession(ctx,exec.agent.id));
   if(!session||typeof session.id!=='string'||!session.id.trim()||session.id.length>512||session.id!==exec.agent.id||session.header?.id!==session.id||!path.isAbsolute(session.header?.cwd??'')) throw Error('A session with an absolute initial workspace is required.');
   // Deliberately pin to the creation workspace (never process.cwd or tool arguments).
   const project=fs.realpathSync.native(session.header.cwd);
   // A shared DSH_HOME can host multiple profiles. Legacy unscoped DBs are intentionally not adopted.
   const home=process.env.DSH_HOME||path.join(os.homedir(),'.dsh');
   if(!path.isAbsolute(home)) throw Error('DSH_HOME must be absolute.');
-  const profile=ctx.get('profileContext')?.name;
+  const profile=profileName(ctx);
   if(typeof profile!=='string'||!profile.trim())throw Error('A host profile identity is required.');
   const token=createHash('sha256').update(JSON.stringify([profile,project])).digest('hex');
   return {session,project,dir:path.join(home,'data',name),token};
@@ -73,7 +74,7 @@ export function verifySource(ctx,db,row,current){
   if(!row)return null;
   let status='unavailable';
   try{
-    const p=row.source,s=p.sessionId===current.id?current:ctx.sessions.get(p.sessionId);
+    const p=row.source,s=p.sessionId===current.id?current:loadedSession(ctx,p.sessionId);
     if(s && s.id===p.sessionId && path.isAbsolute(s.header.cwd) && fs.realpathSync.native(s.header.cwd)===fs.realpathSync.native(current.header.cwd) && s.isOwnSeq(p.seq)){
       const e=s.eventAt(p.seq), raw=nativeUserAppend(e)?nativeUserText(e.data):null;
       if(e){status='mismatch';
@@ -89,23 +90,24 @@ export function verifySource(ctx,db,row,current){
 // Verified means the native text matched, not that an action happened outside the chat.
 function describeClaim(r){return r?.type==='utterance'?{...r,summary:'发言引文：'+r.summary,claimStatus:'not_established',meaning:'用户曾发过此句；仅为发言证据，不证明现实经历、当前物品位置或长期习惯。'}:r;}
 export function apply(ctx,config={}){
-  config=readStartupConfig(ctx.get('settings'),config);
-  const pc=ctx.get('profileContext'),owner=pc?.name;
-  const modelRoot=()=>{const current=ctx.get('profileContext');if(!owner||current?.name!==owner||current?.dir!==pc.dir)throw Error('Profile changed');return path.join(path.dirname(selector.locate(current)),'..','direct-models');};
+  config=readStartupConfig(settingsService(ctx),config);
+  const pc=profileContext(ctx),owner=pc?.name;
+  const ownerProfile=()=>profileName(ctx)===owner&&profileContext(ctx)?.dir===pc.dir;
+  const modelRoot=()=>{const current=profileContext(ctx);if(!owner||current?.name!==owner||current?.dir!==pc.dir)throw Error('Profile changed');return path.join(path.dirname(selector.locate(current)),'..','direct-models');};
   const directModel={models:LOCAL_MODELS,list:()=>listLocalModels({root:modelRoot()}),install:(model,signal)=>installLocalModel(model,{root:modelRoot(),confirm:true,signal})};
   const ollama=createOllama();
   let builtin;
   const rank=createEmbeddingRank(()=>config.vector,(q,rows,opts)=>(builtin??=selector.select(pc).rank)(q,rows,opts),{ollama,localEmbed:(model,input,{signal})=>embedLocalModel(model,input,{root:modelRoot(),signal})});
   const openStore=c=>new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{sessionId:config.sessionIsolation===true?c.session.id:null,actorId:c.session.id,globalIsolation:config.sessionIsolation===true});
   const consoleScope=createLoadedDirectory(ctx);
-  const withStore=(s,write,fn)=>{const cold=consoleScope.directory.owns(s);if(!s||!cold&&ctx.sessions.get(s.id)!==s)throw Error('A current host session is required.');const c=context(ctx,{agent:{id:s.id}},cold?s:undefined),file=path.join(c.dir,c.token+'.sqlite');if(!write&&!fs.existsSync(file))return undefined;fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{const result=fn(db);if(result instanceof Promise)return result.then(value=>{if(config.sessionIsolation!==true&&db.isolated!==db.sessionSelected(s.id))throw Error('Session isolation changed.');return value;}).finally(()=>db.close());db.close();return result;}catch(e){db.close();throw e;}};
+  const withStore=(s,write,fn)=>{const cold=consoleScope.directory.owns(s);if(!s||!cold&&!isLoadedSession(ctx,s))throw Error('A current host session is required.');const c=context(ctx,{agent:{id:s.id}},cold?s:undefined),file=path.join(c.dir,c.token+'.sqlite');if(!write){try{fs.statSync(file);}catch(e){if(e?.code==='ENOENT')return undefined;throw e;}}fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{const result=fn(db);if(result instanceof Promise)return result.then(value=>{if(config.sessionIsolation!==true&&db.isolated!==db.sessionSelected(s.id))throw Error('Session isolation changed.');return value;}).finally(()=>db.close());db.close();return result;}catch(e){db.close();throw e;}};
   const current=registerAutomatic(ctx,config,withStore,isImportCommand);
-  const getImportSince=profileImportPolicy(ctx.get('profileContext')?.name,config.conversationArchive!==false);
+  const getImportSince=profileImportPolicy(profileName(ctx),config.conversationArchive!==false);
   // Narrow write-only adapter: a migration snapshot cannot use withStore or be selected for another operation.
   const manualImport=(s,run)=>{if(config.conversationArchive===false||!consoleScope.directory.validManual(s))return {status:'disabled'};
     const c=context(ctx,{agent:{id:s.id}},s);fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);
     try{return run(db);}finally{db.close();}};
-  const fileImport=s=>{if(config.conversationArchive===false||!s.fileSource||ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)return {status:'disabled'};
+  const fileImport=s=>{if(config.conversationArchive===false||!s.fileSource||!ownerProfile())return {status:'disabled'};
     // File logs can read only the workspace domain. Never fall back to it for an isolated SID.
     if(config.sessionIsolation===true)return {status:'isolated_file_import'};
     const c=context(ctx,{agent:{id:s.id}},s),file=path.join(c.dir,c.token+'.sqlite');
@@ -114,9 +116,9 @@ export function apply(ctx,config={}){
       if(read.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='isolated_session_v1'").get()&&isolation.selected(read,c.project,s.id))return {status:'isolated_file_import'};
     }finally{read.close();}}
     fs.mkdirSync(c.dir,{recursive:true,mode:0o700});const db=openStore(c);try{return importSelected(s,db,getImportSince);}finally{db.close();}};
-  const fileReferencePage=(cwd,page)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');const id='file-reference-management',c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],page,nextPage:null};const db=new core.Store(file,c.project,{globalIsolation:config.sessionIsolation===true});try{return db.fileReferencePage({page});}finally{db.close();}};
+  const fileReferencePage=(cwd,page)=>{if(!ownerProfile())throw Error('Profile changed');const id='file-reference-management',c=context(ctx,{agent:{id}},{id,header:{id,cwd}}),file=path.join(c.dir,c.token+'.sqlite');if(!fs.existsSync(file))return {items:[],page,nextPage:null};const db=new core.Store(file,c.project,{globalIsolation:config.sessionIsolation===true});try{return db.fileReferencePage({page});}finally{db.close();}};
   // Only the owner directory dispatcher supplies a canonical workspace + unique IDs.
-  const isolate=(cwd,ids,enabled)=>{if(ctx.get('profileContext')?.name!==owner||ctx.get('profileContext')?.dir!==pc.dir)throw Error('Profile changed');
+  const isolate=(cwd,ids,enabled)=>{if(!ownerProfile())throw Error('Profile changed');
     const id=ids[0],c=context(ctx,{agent:{id}},{id,header:{id,cwd}});fs.mkdirSync(c.dir,{recursive:true,mode:0o700});
     const db=new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{globalIsolation:config.sessionIsolation===true});try{return db.setSessionIsolation(ids,enabled,{global:config.sessionIsolation===true});}finally{db.close();}};
   const referencePage=(cwd,id,page)=>consoleScope.directory.referencePage(cwd,id,page,config.sessionIsolation===true);
@@ -124,8 +126,8 @@ export function apply(ctx,config={}){
   ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,isolate,manualImport,fileImport,fileReferencePage,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
-  if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>ctx.get('profileContext')?.name,rank,config.sessionIsolation===true);
-  if(config.historyLookup!==false)registerHistory(ctx,(s,fn)=>withStore(s,false,fn),()=>ctx.get('sessionPersistence'),()=>ctx.get('profileContext')?.name,current,config.sessionIsolation===true);
+  if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>profileName(ctx),rank,config.sessionIsolation===true);
+  if(config.historyLookup!==false)registerHistory(ctx,(s,fn)=>withStore(s,false,fn),()=>sessionPersistence(ctx),()=>profileName(ctx),current,config.sessionIsolation===true);
   function register(suffix,description,properties,required,run){
     ctx.tools.register({name:'stm_'+suffix,description,parameters:{type:'object',properties,required,additionalProperties:false},
       output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},
