@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const fields = [
 
     ['conversationArchive', '对话归档', '保存符合条件的用户原文和已完成的助手可见回复。工作区已关闭时，打开这里也不会恢复归档。'],
-    ['autoCapture', '自动收录', '从符合条件的新消息收录精选记忆；关闭不删除已有笔记。'],
+    ['autoCapture', '自动收录', '从符合条件的新消息收录精选记忆。关闭不删除已有笔记，但会停用日常物品细节的自动回想。'],
     ['autoRecall', '自动召回', '在适用的问题中提示助手查找已有记忆。'],
     ['historyLookup', '历史回查', '允许主动查找以前说过的话，包括按日期和角色回查。'],
     ['legacyImport', '允许导入旧会话', '默认开启。在「导入旧对话」页选择会话并确认后才会导入，不会自动复制历史聊天。'],

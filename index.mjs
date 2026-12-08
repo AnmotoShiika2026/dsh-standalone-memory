@@ -129,7 +129,7 @@ export function apply(ctx,config={}){
   registerPrivateMemory(ctx);
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
-  if(config.autoRecall!==false&&config.historyLookup!==false&&config.conversationArchive!==false)registerContextRecall(ctx,withStore,config.sessionIsolation===true);
+  if(config.autoCapture!==false&&config.autoRecall!==false&&config.historyLookup!==false&&config.conversationArchive!==false)registerContextRecall(ctx,withStore,config.sessionIsolation===true);
   if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>profileName(ctx),rank,config.sessionIsolation===true);
   if(config.historyLookup!==false)registerHistory(ctx,(s,fn)=>withStore(s,false,fn),()=>sessionPersistence(ctx),()=>profileName(ctx),current,config.sessionIsolation===true);
   function register(suffix,description,properties,required,run){

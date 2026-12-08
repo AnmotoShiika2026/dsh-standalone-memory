@@ -117,6 +117,16 @@ function host(t, config = {}) {
 const where = '我的雾灯盒放在杉木柜第二层。';
 const whereQ = '我的雾灯盒放在哪儿？';
 const alternative = '我的雾灯盒放在藤编抽屉里。';
+
+test('disabling automatic capture explicitly disables everyday recall, not archive registration', async t => {
+  const h=host(t,{autoCapture:false});
+  assert.equal(h.has(CONTEXT),false);
+  assert.equal(h.has(ARCHIVE),true);
+  await h.say(where);
+  await h.begin(whereQ);
+  assert.doesNotMatch(h.hint(),/stm_recall_context/);
+  await h.end();
+});
 function source(h, e) { return {sessionId: h.id, seq: e.seq}; }
 function day(ts) {
   const d = new Date(ts);

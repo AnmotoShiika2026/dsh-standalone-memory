@@ -123,6 +123,7 @@
 !/private-vault.cjs
 !/tests/private-vault.test.mjs
 !/tests/private-host.test.mjs
+!/tests/private-policy.test.mjs
 !/docs/private-memory.md
 !/tests/manual-private-headless.py
 !/tests/manual-private-headless-model.mjs
