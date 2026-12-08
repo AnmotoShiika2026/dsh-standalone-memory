@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','将所选旧会话的可读内容存为后导入记录。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.20.0'},'v0.20.0')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.21.0'},'v0.21.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`

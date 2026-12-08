@@ -149,7 +149,8 @@ function curatedChoice(text){
  return null;
 }
 // Refusal may narrow recording, never grant it. Unknown-scope storage refusals stay closed.
-function ongoingArchiveRefusal(raw){const t=raw.normalize('NFKC');
+function ongoingArchiveRefusal(raw){if(require('./private-policy.cjs').privateDecision(raw))return false;
+  const t=raw.normalize('NFKC');
  const refusal=noStore.test(t)||/(?:不|别|勿|禁止|停止|暂停).{0,8}(?:归档|留档|保存|记录|留存|留底|收录|保留|存档|录入|记下)/su.test(t);
  if(!refusal)return false;
  if(/以后|今后|从今|后续|接下来|往后|之后|从现在|一直|一律|永远|永久|任何|所有|每(?:一)?(?:句|条|次)|都(?:别|不)|再也|never|anymore|from now|going forward|in future/iu.test(t))return true;
@@ -182,6 +183,9 @@ function historyDirective(raw,mode='source') {
   // These two ordinary request phrases are not evidence that a question is a pasted quotation.
   const pasteInput=mode==='request'?t.replace(/原话|\bI said\b/giu,' '):t;
   // The consent lane stops before factual ownership, paste and length heuristics.
+  if(mode==='private-consent')return veto||!raw.isWellFormed()?'deny':'allow';
+  const privacy=require('./private-policy.cjs');
+  if(privacy.privateDecision(raw)||privacy.hasPrivateData(raw))return 'deny';
   if(mode==='archive')return veto||!raw.isWellFormed()?'deny':'allow';
   if(veto||raw.length>16000||!raw.isWellFormed()||privateText(t)||thirdParty.test(curatedChoice(t)?.kind==='exception'?t.replace(/其他时候照旧(?=[。！!.]?$)/u,'平时照旧'):t)||facts.otherOwner.test(t))return 'deny';
   // All ordinary veto, privacy and ownership rules above saw the original bytes.

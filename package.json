@@ -1,6 +1,6 @@
 {
   "name": "dsh-standalone-memory",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "repository": { "type": "git", "url": "git+https://github.com/AnmotoShiika2026/dsh-standalone-memory.git" },
   "homepage": "https://github.com/AnmotoShiika2026/dsh-standalone-memory#readme",
   "license": "Apache-2.0",
@@ -25,6 +25,10 @@
     "context-facts.cjs",
     "value-frame.cjs",
     "auto-host.mjs",
+    "context-recall.mjs",
+    "private-host.mjs",
+    "private-policy.cjs",
+    "private-vault.cjs",
     "native-user.mjs",
     "future-choice.cjs",
     "history.mjs",
@@ -57,6 +61,8 @@
     "cordis.patch.yml",
     "icon.svg",
     "docs/DETAIL.md",
+    "docs/private-memory.md",
+    "docs/everyday-memory.md",
     "docs/QUICKSTART.md",
     "docs/TOPIC-BROWSE.md",
     "docs/host-compatibility.md",
@@ -97,7 +103,7 @@
   },
   "dsh": {
     "manifestVersion": 1,
-    "capabilities": ["fs:read", "fs:write", "network:egress", "sessions:read", "system-prompt:write", "tools:register", "client:ui"],
+    "capabilities": ["fs:read", "fs:write", "network:egress", "sessions:read", "system-prompt:write", "tools:register", "client:ui", "subprocess"],
     "labels": ["prompt-modification"],
     "bundle": {
       "patch": "./cordis.patch.yml"

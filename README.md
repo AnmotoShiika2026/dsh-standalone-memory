@@ -19,7 +19,7 @@
 拿到经维护者确认的**本地发行包和独立 SHA-256** 后，在 PowerShell 执行；把 `desktop` 换成你实际使用的 profile。不要用开发包替代：
 
 ```powershell
-$pkg = 'C:\Downloads\dsh-standalone-memory-0.20.0.tgz'
+$pkg = 'C:\Downloads\dsh-standalone-memory-0.21.0.tgz'
 $expected = '<发行方公布的 SHA-256>'
 if ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash -ne $expected) { throw '安装包校验失败' }
 dsh --version
@@ -43,6 +43,11 @@ dsh plugin --profile desktop list dsh-standalone-memory --depth 0
 |现在沿用哪项约定？|请记住：这个项目的插画交付用 PNG。下次可问「查一下这个项目的插画交付约定，给我看保存的原话」。|查精选笔记与来源。若你后来改过，旧引文仍是历史；没找到新的有效约定就先问，不替你选。|
 
 自然追问可能不触发工具，或工具返回空；这不表示你没说过。先点明**本工作区、说话人、日期或原词**，让助手实际查并贴出来源。不要把查不到变成猜测。见 [五分钟上手](docs/QUICKSTART.md)。
+
+## 日常细节与私密记录
+
+- [日常细节回忆](docs/everyday-memory.md)只在能复核原话时回答，不把旧话当作当前事实。
+- [私密记录](docs/private-memory.md)需单独确认。在 Windows 上，声明的 `subprocess` 能力用于调用系统 PowerShell 的 DPAPI，保护本地加密库的随机密钥；不把聊天文字拼入命令。私密库不删除 DSH 自身可能保留的会话日志，也不加密既有普通归档。
 
 ## 语义检索：本机或云端
 

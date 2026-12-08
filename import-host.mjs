@@ -1,5 +1,6 @@
 import fs from 'node:fs';import {checkLongOwner,noteLongProjection} from './import-long-owner.mjs';
 import path from 'node:path';
+import privateRules from './private-policy.cjs';
 import {profileName,loadedSession,isLoadedSession} from './host-adapter.mjs';
 const command='确认导入本会话可见原文';
 export const isImportCommand=text=>text===command;
@@ -102,6 +103,10 @@ function collectSelected(s,derived,stop=s.seq){
    // inspected within policy limits, refuse the transaction rather than a prefix.
    if(length>MAX_MESSAGE){if(isUser){const status=checkLongOwner(m,strs,length,longBudget);if(status)return {status};if(t)t.withheld=true;}skippedCount++;continue;}
    const text=strs.join('');
+   if(privateRules.hasPrivateData(text)||privateRules.privateDecision(text)){
+    if(isUser&&t)t.withheld=true;
+    skippedCount++;continue;
+   }
    if(isUser&&user({id:m.id,role:m.role,source:m.source,content:[{type:'text',text}]})===null)return {status:'unverified_source'};
    if(!text.trim()){if(isUser&&t)t.mixed=true;skippedCount++;continue;}
    const item={seq:i,ts:e.time,text,role:m.role,kind:s.fileSource===true?`selected-file-${m.role}-text`:isUser?(derived?'derived-own-user-text':'visible-user-text'):'visible-assistant-text'};

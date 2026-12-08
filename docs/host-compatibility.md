@@ -16,6 +16,12 @@
 - [可选模型传输](<../transport.mjs#L1-L12>)走 `node:http` / `node:https`，不靠内置 `fetch` 或 WASM。此更改不保证不同宿主的 TLS、文件、模型推理或 Web UI 可用。内置检索可本地运行；已下载直接运行模型、回环 Ollama 及经同意使用的云端能力分别测，不以一个模式的结果替代另一个。本插件模型请求不读取系统代理环境变量。
 - `dsh.capabilities` 是用途声明，不是权限沙箱，也不是零联网承诺。`--ignore-scripts` 抑制安装生命周期脚本；它不会阻止宿主随后加载插件代码。新工作区的归档默认可能在本机写入明文；见 [README](<../README.md>)、[快速使用](<QUICKSTART.md>) 和 [升级与维护](<../UPGRADE-CONSENT.md>)。
 
+## 会话日志格式兼容（当前源码）
+
+- 普通助手归档兼容完成原因 `"stop"` 和 DSH `0.2.2-rc.5` 的 `{ "kind": "stop" }`。仍须是原生模型回复、终止事件为正常结束，并与紧接的步骤结束及已完成的轮次匹配；工具调用、中断和不符合归档隐私规则的内容仍不收录。
+- 按日回查复核较早的原话时，已知的原生「图片引用 + 一段文字」不会一概阻断结果：只检查附文是否触发撤回、拒存或其他隐私保护，不打开图片，不把附文或附件纳入归档，也不把它们当成检索授权。形态不明或附文未通过检查时仍不返回受影响的记录。
+- 此项修复不自动补录旧会话或改写现有归档。格式回归见[助手回复测试](<../tests/archive-host-assistant-legacy.test.mjs>)与[混合消息测试](<../tests/archive-host-mixed-owner.test.mjs>)，不代表本页上述旧制品包含此修复。
+
 ## 本地 npm 包如何安装到 DSH
 
 这是一份 npm 格式的 tarball，不是 standalone MCP server，也不是 GitHub 自动生成的源码压缩包。[包清单](<../package.json>)无已声明的依赖、可选依赖或安装生命周期脚本，运行所需的随包资源由包内容提供。包本身可以相同，但每个平台的宿主、包管理器、文件权限和目录行为要实测。不要用 `npm install ./foo.tgz` 或 `npm install -g` 替代 DSH：前者装进普通 npm 项目，后者装到 npm 全局前缀，均不能证明 DSH profile 已注册或成功启动。可用 [npm 的包规格说明](https://docs.npmjs.com/cli/v11/using-npm/package-spec) 区分本地文件、URL 和 `name@version`（registry 查询）三者。

@@ -8,12 +8,19 @@ import {retrospective,activityHistoryRequest} from './history.mjs';
 const exact=(o,keys)=>!!o&&Object.keys(o).sort().join(',')===keys.split(' ').sort().join(',');
 const native=e=>e?.surfaceOp==='append'&&e.sourceEventSeqs===undefined;
 const cleanHeader=h=>!!h&&!h.origin&&!h.parentSession&&!h.isSeeded&&path.isAbsolute(h.cwd??'');
-import {nativeUserText as user,timeSnapshot} from './native-user.mjs';
+import {nativeUserText as user,nativeImageCaption,timeSnapshot} from './native-user.mjs';
 import {failureCode,healthFor} from './health.mjs';
-// Only one visible text block; optional reasoning is never copied. Other block types are unverified.
+// Quote only visible text; optional reasoning is never copied. Other block types are unverified.
 function final(e){
  const d=e?.data,m=d?.message;if(e?.type!=='assistant/message'||!native(e)||d.interrupted||!Array.isArray(d.stream)||m?.role!=='assistant'||typeof m.id!=='string'||m.source?.kind!=='model'||!Array.isArray(m.content)||!m.content.every(b=>b?.type==='thinking'||b?.type==='reasoning'||(exact(b,'type text')&&b.type==='text')))return null;
- const end=d.stream.at(-1),texts=m.content.filter(b=>b.type==='text');return end?.type==='chunk'&&end.chunk?.type==='finish'&&end.chunk.reason==='stop'&&texts.length&&texts.every(b=>typeof b.text==='string')?texts.map(b=>b.text).join(''):null;
+ const end=d.stream.at(-1);if(end?.type!=='chunk'||end.chunk?.type!=='finish')return null;
+ const reason=end.chunk.reason;
+ // DSH rc.5's typed FinishReasonMap uses the singleton {kind:'stop'}; keep the older bare string.
+ if(reason!=='stop'){
+  if(!reason||typeof reason!=='object'||Object.getPrototypeOf(reason)!==Object.prototype||Reflect.ownKeys(reason).length!==1)return null;
+  const kind=Object.getOwnPropertyDescriptor(reason,'kind');if(!kind?.enumerable||kind.value!=='stop')return null;
+ }
+ const texts=m.content.filter(b=>b.type==='text');return texts.length&&texts.every(b=>typeof b.text==='string')?texts.map(b=>b.text).join(''):null;
 }
 const opening='开启本工作区对话归档',closing='关闭本工作区对话归档',resuming='恢复本工作区未来助手归档';
 import {boundQuery} from './bound-query.mjs';
@@ -33,22 +40,27 @@ function veto(db,s,e,raw){
 
 // Verify the stored source against the host, not merely against its digest. Review subsequent
 // native user events through the end of the source log in case a withdrawal listener was offline.
-export async function verified(ctx,s,db,row,signal){
+export async function verified(ctx,s,db,row,signal,budget){
+  const debit=n=>!budget||(budget.events-=n)>=0;
  if(!row)return null;
  const {sid,seq,role,ts,userSeq,digest}=row;let text=null,step,turn;
  const check=e=>{
   if(e.seq===seq){const v=value(e,role);if(v===null||e.time!==ts||createHash('sha256').update(v).digest('hex')!==digest||policy.historyDirective(v,'archive')!=='allow')return false;if(v!==row.text)return false;text=row.text;step=e.data.step;turn=e.data.turn;}
   if(role==='assistant'&&e.seq===seq+1&&(e.type!=='step/end'||e.data?.turn!==turn||e.data?.step!==step))return false;
   if(role==='assistant'&&e.seq===seq+2&&(e.type!=='turn/end'||e.data?.turn!==turn||e.data?.reason?.kind!=='completed'))return false;
-  if(e.seq>userSeq&&e.type==='user/message'&&e.data?.source?.kind==='user'){const raw=value(e,'user');if(raw===null)return false;const d=policy.historyDirective(raw,'archive');if(d==='retract'&&!db.resolvedWithdrawal(sid,e.seq,raw)||role==='assistant'&&d!=='allow')return false;}return true;
+  if(e.seq>userSeq&&e.type==='user/message'&&e.data?.source?.kind==='user'){const raw=value(e,'user');if(raw===null){
+     // Inspect only a known caption for vetoes; never quote it or resolve a withdrawal here.
+     const caption=nativeImageCaption(e);
+     return caption!==null&&policy.historyDirective(caption,'archive')==='allow'&&!policy.ongoingArchiveRefusal(caption);
+   }const d=policy.historyDirective(raw,'archive');if(d==='retract'&&!db.resolvedWithdrawal(sid,e.seq,raw)||role==='assistant'&&d!=='allow')return false;}return true;
  };
  const endValid=i=>i>seq+(role==='assistant'?2:0)&&!signal?.aborted;
- if(sid===s.id){for(let i=userSeq;i<s.seq;i++){const e=s.eventAt(i);if(!owns(s,e)||e.seq!==i||!check(e)||signal?.aborted)return null;}return endValid(s.seq)?text:null;}
+ if(sid===s.id){if(!debit(s.seq-userSeq))return null;for(let i=userSeq;i<s.seq;i++){const e=s.eventAt(i);if(!owns(s,e)||e.seq!==i||!check(e)||signal?.aborted)return null;}return endValid(s.seq)?text:null;}
  const svc=sessionPersistence(ctx),project=fs.realpathSync.native(s.header.cwd),same=h=>h?.id===sid&&cleanHeader(h)&&fs.realpathSync.native(h.cwd)===project;
  if(!svc?.identity)return null;const deadline=AbortSignal.timeout(5000),abort=signal?AbortSignal.any([deadline,signal]):deadline;
  const before=await svc.stat(sid,{signal:abort});if(!before?.revision||!same(before.header)||before.formatStatus==='migration-required')return null;
  const h=await svc.open(sid,'read',{signal:abort});let i=userSeq;try{if(h.id!==sid||h.access!=='read'||h.inheritedEventCount!==0||!same(h.header))return null;
- for(;;){const page=await h.read(i,64,{signal:abort});if(!Array.isArray(page.events)||page.events.length>64||abort.aborted)return null;for(const e of page.events){if(e?.seq!==i++||!check(e))return null;}if(page.events.length<64)break;}
+ for(;;){const n=Math.min(64,budget?.events??64);if(n<1||abort.aborted)return null;const page=await h.read(i,n,{signal:abort});if(!Array.isArray(page.events)||page.events.length>n||abort.aborted||!debit(Math.max(1,page.events.length)))return null;for(const e of page.events){if(e?.seq!==i++||!check(e))return null;}if(page.events.length<n)break;}
  }finally{await h.close();}
  const after=await svc.stat(sid,{signal:abort});return endValid(i)&&!abort.aborted&&sessionPersistence(ctx)?.identity===svc.identity&&same(after?.header)&&before.revision===after.revision?text:null;
 }

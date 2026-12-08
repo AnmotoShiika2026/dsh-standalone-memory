@@ -10,7 +10,8 @@ const validDate=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFi
 function localDay(ts){const d=new Date(ts);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 const source=r=>({sessionId:r.sid,seq:r.seq});
 const eligible=(t,role)=>typeof t==='string'&&!t.includes('\0')&&historyDirective(t,'archive')==='allow';
-const importable=t=>typeof t==='string'&&t.length>0&&t.length<=65536&&!t.includes('\0')&&t.isWellFormed();
+const privacy=require('./private-policy.cjs');
+const importable=t=>typeof t==='string'&&t.length>0&&t.length<=65536&&!t.includes('\0')&&t.isWellFormed()&&!privacy.hasPrivateData(t)&&!privacy.privateDecision(t);
 const visible=`NOT EXISTS(SELECT 1 FROM history_denied h WHERE h.project=a.project AND h.sid=a.sid AND h.seq=a.userSeq) AND NOT EXISTS(SELECT 1 FROM history_floor f WHERE f.project=a.project AND f.sid=a.sid AND f.seq>=a.userSeq)`;
 class ArchiveStore {
   constructor(db,project,workspace=project){this.db=db;this.p=project;this.workspace=workspace;db.function('stm_archive_eligible',{deterministic:true},(t,role)=>Number(eligible(t,role)));
@@ -98,6 +99,11 @@ class ArchiveStore {
   list({from,to,role,page=1,excludeCurrent}){if(!validDate(from)||!validDate(to)||from>to||!pos(page)||page<1||page>10000000||role!==undefined&&!['user','assistant'].includes(role))throw TypeError('Invalid archive range, role or page');
     const rows=this.db.prepare(`SELECT id,sid,seq,day,ts,role FROM archive a WHERE project=? AND day BETWEEN ? AND ? ${role?'AND role=?':''} ${excludeCurrent?'AND NOT (sid=? AND seq=?)':''} AND ${visible} ORDER BY day,ts,id LIMIT 4 OFFSET ?`).all(this.p,from,to,...role?[role]:[],...excludeCurrent?[excludeCurrent.sid,excludeCurrent.seq]:[],(page-1)*3);
     return {items:rows.slice(0,3).map(({sid,seq,...r})=>({...r,source:{sessionId:sid,seq}})),page,nextPage:rows.length>3?page+1:null};}
+  contextPool(exclude){
+    if(!validSid(exclude?.sid)||!pos(exclude.seq))return [];
+    // Bound the archive read independently of the number of matches. No new text index.
+    return this.db.prepare(`SELECT a.id, a.sid, a.seq, CASE WHEN length(a.text)<=120 THEN a.text ELSE NULL END AS text FROM (SELECT * FROM archive WHERE project=? AND role='user' AND NOT (sid=? AND seq=?) ORDER BY day DESC,ts DESC,id DESC LIMIT 128) a WHERE ${visible} ORDER BY a.day DESC,a.ts DESC,a.id DESC`).all(this.p,exclude.sid,exclude.seq);
+  }
   held(id){return !!this.db.prepare('SELECT 1 FROM archive_model_hold h JOIN archive a USING(id) WHERE a.project=? AND h.id=?').get(this.p,id);}
   source(id,model=false){if(typeof id!=='string'||!/^arc-[a-f0-9-]{36}$/.test(id))return null;
     return this.db.prepare(`SELECT id,sid,seq,userSeq,role,ts,day,text,digest FROM archive a WHERE project=? AND id=? AND ${model?'NOT EXISTS(SELECT 1 FROM archive_model_hold h WHERE h.id=a.id) AND ':''}${visible}`).get(this.p,id)??null;}

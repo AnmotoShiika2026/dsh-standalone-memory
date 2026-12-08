@@ -12,6 +12,8 @@ import isolation from './session-isolation.cjs';
 import core from './core.cjs';
 import {registerForget} from './forget-host.mjs';
 import { registerAutomatic } from './auto-host.mjs';
+import { registerContextRecall } from './context-recall.mjs';
+import { registerPrivateMemory } from './private-host.mjs';
 import { registerHistory } from './history.mjs';
 import { registerArchive } from './archive-host.mjs';
 import { registerSemantic } from './semantic-host.mjs';
@@ -124,8 +126,10 @@ export function apply(ctx,config={}){
   const referencePage=(cwd,id,page)=>consoleScope.directory.referencePage(cwd,id,page,config.sessionIsolation===true);
   // No tool registration or headless fallback: management is reachable only via the optional owner UI transport.
   ctx.inject?.(['connection','webServer'],sc=>{const dispatch=createConsole(ctx,{...consoleScope,use:withStore,isolate,manualImport,fileImport,fileReferencePage,referencePage,sourceFor,verifySource,describeClaim,rank,config,directModel,ollama,getSince:getImportSince});return registerConsoleTransport(sc,dispatch);});
+  registerPrivateMemory(ctx);
   registerImport(ctx,withStore,{enabled:config.legacyImport===true && config.conversationArchive!==false,getImportSince});
   registerArchive(ctx,withStore,{lookup:config.historyLookup!==false,enabled:config.conversationArchive!==false,isolated:config.sessionIsolation===true,isManagement:isImportCommand});
+  if(config.autoRecall!==false&&config.historyLookup!==false&&config.conversationArchive!==false)registerContextRecall(ctx,withStore,config.sessionIsolation===true);
   if(config.historyLookup!==false)registerSemantic(ctx,(s,fn)=>withStore(s,false,fn),()=>profileName(ctx),rank,config.sessionIsolation===true);
   if(config.historyLookup!==false)registerHistory(ctx,(s,fn)=>withStore(s,false,fn),()=>sessionPersistence(ctx),()=>profileName(ctx),current,config.sessionIsolation===true);
   function register(suffix,description,properties,required,run){

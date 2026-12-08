@@ -368,6 +368,8 @@ class Store {
     if (!source || typeof source !== 'object' || Array.isArray(source)) throw new TypeError('Invalid source');
     const src = string(JSON.stringify(canonical(source)), 'source', 8192), ks = tags(keywords);
     const title = label(summary ?? Array.from(text.trim()).slice(0,80).join(''));
+    const {hasPrivateData}=require('./private-policy.cjs');
+    if([text,wholeMessage,title,...ks,...concepts,slot,...Object.values(source)].some(hasPrivateData))throw Object.assign(Error('Private content cannot enter ordinary memory.'),{code:'STM_PRIVACY_BOUNDARY'});
     const hash = createHash('sha256').update(src).update('\0').update(text).digest('hex');
     return this.#tx(() => {
       if(source.kind==='host-user-quote' && this.#validPosition(source.sessionId,source.seq) && this.#behindFloor(source.sessionId,source.seq))throw Object.assign(Error('Source withdrawn or forgotten.'),{code:'STM_PRIVACY_BOUNDARY'});
@@ -582,6 +584,7 @@ class Store {
       const r = this.#db.prepare('SELECT rowid,summary,tags,raw,EXISTS(SELECT 1 FROM mem_search_only q WHERE q.id=mem_visible_v3.id) searchOnly FROM mem_visible_v3 WHERE project=? AND id=?').get(this.#project,string(id,'id',128));
       if (!r) return false;
       const title = summary===undefined?r.summary:label(summary), ks = keywords===undefined?JSON.parse(r.tags):tags(keywords);
+      if([title,...ks,Buffer.from(r.raw).toString('utf8')].some(require('./private-policy.cjs').hasPrivateData))throw Object.assign(Error('Private content cannot enter ordinary memory.'),{code:'STM_PRIVACY_BOUNDARY'});
       if(title!==r.summary)this.#db.prepare('INSERT OR IGNORE INTO mem_auto_hold VALUES(?)').run(r.rowid);
       this.#db.prepare('UPDATE mem SET summary=?,tags=? WHERE rowid=?').run(title,JSON.stringify(ks),r.rowid);
       this.#db.prepare('DELETE FROM mem_idx WHERE rowid=?').run(r.rowid);
@@ -613,6 +616,7 @@ class Store {
   fileReferencePage({sid,page=1}={}){if(this.#sid!==null&&sid!==undefined&&sid!==this.#sid)throw Error('Scope');return this.#archive.fileReferences({sid:this.#sid??sid,page});}
   archiveReferences(q){if(this.#sid!==null&&q?.sid!==this.#sid)throw Error('Scope');return this.#archive.references(q);}
   archiveList(q){return this.#archive.list(q);}
+  archiveContextPool(exclude){return this.#archive.contextPool(exclude);}
   
   archiveSource(id){return this.#archive.source(id);}
   archiveModelSource(id){return this.#archive.source(id,true);}
