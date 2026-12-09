@@ -8,14 +8,15 @@ import policy from './auto-policy.cjs';
 import vault from './private-vault.cjs';
 
 const ttl=5*60_000;
-const offer='检测到这轮可能含有私密信息。不要复述原话。告诉用户这条原话不会进入普通记忆，默认不保存；仅当用户下一条单独回复「确认加密保存」才会将整条原话保存到本机加密库。也可以回复「不保存私密信息」。不要声称会从宿主聊天记录移除。';
+const offer='检测到这轮可能含有私密信息。不要复述原话。告诉用户这条原话不会进入普通记忆，默认不保存；仅当用户下一条单独回复「确认加密保存」才会将整条原话保存到本机加密库。也可以回复「不保存私密信息」。同时说明加密记录不随普通记忆删除或插件卸载清除，且不会从宿主聊天记录移除。';
 const report='这是私密记录确认指令。先调用 stm_private_status {} 核实结果，不复述原话，不根据用户指令猜测保存状态。';
 const binding=(ctx,s)=>{
  const p=profileContext(ctx),h=s?.header;
  if(!p?.name||!p.dir||!h||h.id!==s.id||s.inheritedEventCount!==0||h.origin||h.parentSession||h.isSeeded)return null;
  return JSON.stringify([p.name,fs.realpathSync.native(p.dir),fs.realpathSync.native(h.cwd)]);
 };
-export function registerPrivateMemory(ctx,save=vault.savePrivateMemory){
+export function registerPrivateMemory(ctx,save=vault.savePrivateMemory,platform=process.platform){
+  if(platform!=='win32')return; // Ordinary archive filtering remains active.
  if(typeof ctx.systemPrompt?.context!=='function')return; // Cannot offer informed consent on this host.
  const claims=new WeakMap(),pending=new WeakMap(),frames=new WeakMap();
  const match=(s,f)=>isLoadedSession(ctx,s)&&binding(ctx,s)===f.bound;

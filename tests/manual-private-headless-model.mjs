@@ -165,7 +165,8 @@ export async function apply(ctx) {
       assertNoVault();
       assert.equal(hints.length, 1, 'one native runtime consent offer');
       assert.match(hints[0].text, /默认不保存.*确认加密保存.*不保存私密信息/u);
-      assert.match(hints[0].text, /不要声称会从宿主聊天记录移除/u);
+      assert.match(hints[0].text, /加密记录不随普通记忆删除或插件卸载清除/u);
+      assert.match(hints[0].text, /不会从宿主聊天记录移除/u);
       yield* text(fixture.offer);
       return;
     }

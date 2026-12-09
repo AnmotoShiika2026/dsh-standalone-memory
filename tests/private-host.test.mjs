@@ -21,7 +21,7 @@ function fixture(t, result=async()=>({saved:true})) {
     on(name,fn){const list=handlers.get(name)??[];list.push(fn);handlers.set(name,list);},
     systemPrompt:{context:x=>prompts.push(x)},tools:{register:x=>tools.set(x.name,x)}};
   if(result===null)apply(ctx,{autoCapture:false,autoRecall:false,legacyImport:false,historyLookup:false});
-  else registerPrivateMemory(ctx,request=>{writes.push(request);return result(request);});
+  else registerPrivateMemory(ctx,request=>{writes.push(request);return result(request);},'win32');
   function session(id='synthetic-session') {
     const es=[], s={id,header:{id,cwd},inheritedEventCount:0,isOwnSeq:i=>es[i]!==undefined,eventAt:i=>es[i],events:es};
     const agent={id};ctx.sessions.set(id,s);return {s,agent};
@@ -42,6 +42,11 @@ function fixture(t, result=async()=>({saved:true})) {
 }
 
 async function offer(f,h){await f.start(h,secret,1);assert.match(f.prompt(h),/确认加密保存/);assert.equal(await f.status(h),'not_requested');await f.end(h,1);}
+
+test('non-Windows does not advertise private vault consent',()=>{
+  const unexpected=()=>assert.fail('unsupported platform must not register hooks or tools');
+  registerPrivateMemory({on:unexpected,systemPrompt:{context:unexpected},tools:{register:unexpected}},unexpected,'linux');
+});
 
 test('static offer, exact next native confirmation, one write and bounded receipt',async t=>{
   const f=fixture(t),h=f.session();
@@ -116,11 +121,18 @@ test('full plugin ordinary archive excludes private disclosure and assistant ech
   await f.start(h,'synthetic ordinary user',2);await finished(2,'synthetic ordinary reply');
   await f.start(h,secret,3);await finished(3,`synthetic assistant echo ${secret}`);
   await f.start(h,no,4);await finished(4,'synthetic decline receipt');
+  const card='6222020000000000000';
+  await f.start(h,`我的银行卡号 ${card}`,5);await finished(5,`好的，已经记下你的卡号 ${card}`);
+  await f.start(h,'synthetic first ordinary user',6);await finished(6,'synthetic first ordinary reply');
+  await f.start(h,'synthetic second ordinary user',7);await finished(7,'synthetic second ordinary reply');
   const db=new DatabaseSync(file,{readOnly:true});
   try{
     const rows=db.prepare('SELECT role,text FROM archive ORDER BY seq').all();
     assert.ok(rows.some(r=>r.role==='user'&&r.text==='synthetic ordinary user'));
     assert.ok(rows.some(r=>r.role==='assistant'&&r.text==='synthetic ordinary reply'));
-    assert.ok(rows.every(r=>!r.text.includes('invalid@example.invalid')&&r.text!==no&&r.text!=='synthetic decline receipt'));
+    assert.ok(rows.some(r=>r.role==='user'&&r.text==='synthetic first ordinary user'));
+    assert.ok(!rows.some(r=>r.role==='assistant'&&r.text==='synthetic first ordinary reply'));
+    assert.ok(rows.some(r=>r.role==='assistant'&&r.text==='synthetic second ordinary reply'));
+    assert.ok(rows.every(r=>!r.text.includes(card)&&!r.text.includes('invalid@example.invalid')&&r.text!==no&&r.text!=='synthetic decline receipt'));
   }finally{db.close();}
 });
