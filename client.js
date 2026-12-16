@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     archive:['按日期查归档',['from','to','role','page']], archiveGet:['展开归档原文',['id','from','to','role','offset']], history:['搜索历史原话',['query']],
     archiveForget:['删除归档记录',['id','from','to','role'],'删除指定的已验证归档原文；DSH 自身聊天仍然保留。'],
     forgetExact:['按完整原话删除',['text'],'仅在所选会话的完整用户原话唯一匹配时删除对应记录。'],
-    clear:['清除数据',[],'删除所选会话在本插件中的资料；此操作不可撤销，不删除 DSH 聊天或系统备份。']
+    clear:['清除数据',[],'将清除所选会话的插件资料，相关待答可能失效。封存的精选不会删除，但将无法访问。此操作不可撤销，不删除 DSH 聊天或系统备份。']
   };
   const labels={id:'记录 ID',offset:'正文起点（从 0 开始）',page:'页码（从 1 开始）',query:'检索词',text:'用户原话',summary:'摘要',keywords:'关键词（用逗号分隔）',from:'起始日期',to:'结束日期',role:'说话人'};
   const panelStyle={border:'1px solid var(--line)',borderRadius:12,padding:'12px',margin:'12px 0'};
@@ -43,10 +43,14 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const partial='回执不完整，只显示能确认的内容。';
   const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
   const count=v=>Number.isSafeInteger(v)&&v>=0;
+  function clearImpact(d){
+    if(!d||![d.archiveCount,d.referenceCount,d.removedMemories,d.sealedMemories].every(count))return null;
+    return '删除归档 '+d.archiveCount+' 条、参考副本 '+d.referenceCount+' 条、精选记忆 '+d.removedMemories+' 条；另封存精选 '+d.sealedMemories+' 条。';
+  }
   const text=v=>typeof v==='string'&&v.length>0;
   const identifier=v=>text(v)&&v.length<=512&&!/[\r\n{}]/u.test(v);
   const lookup=(map,key)=>typeof key==='string'&&Object.hasOwn(map,key)?map[key]:undefined;
-  const reasons={disabled:'功能未启用。请核对已生效的配置和工作区归档状态。',not_found:'找不到可核验的记录。请核对所选会话和记录。',invalid_request:'请检查必填内容、编号和输入长度。',invalid_query:'请换一个简短、明确且允许查找的检索词。',invalid_range:'请填写有效日期，结束日期不能早于起始日期。',privacy_boundary:'按当前隐私规则，这次操作未执行。',isolated_file_import:'所选会话受隔离保护，文件导入没有可用的隔离日志入口，未写入任何记录。请从会话清单导入。',stale_session:'会话已经变化，请重新列出并选择。',session_unavailable:'所选会话不可用，请重新列出会话。',unverified_source:'无法核验原话来源，请回到原会话核对。',unavailable:'暂时无法完成操作，请先核对当前状态。',select_session:'请先选择操作会话。',confirmation_required:'请再次确认后执行。',not_saved:'原话未收录，请核对完整原话。',rank_unavailable:'暂时无法比较候选原话，请稍后再查。',ambiguous:'有多条可能的记录，无法唯一确定目标。请核对记录编号。',limit:'会话内容超过本次导入上限，未导入。',budget_exceeded:'超过本次核验范围，请核对原话或按编号操作。',clarify_with_literal:'请填写要删除的完整原话。'};
+  const reasons={preview_changed:'资料范围已变化，请重新预览后再确认。',disabled:'功能未启用。请核对已生效的配置和工作区归档状态。',not_found:'找不到可核验的记录。请核对所选会话和记录。',invalid_request:'请检查必填内容、编号和输入长度。',invalid_query:'请换一个简短、明确且允许查找的检索词。',invalid_range:'请填写有效日期，结束日期不能早于起始日期。',privacy_boundary:'按当前隐私规则，这次操作未执行。',isolated_file_import:'所选会话受隔离保护，文件导入没有可用的隔离日志入口，未写入任何记录。请从会话清单导入。',stale_session:'会话已经变化，请重新列出并选择。',session_unavailable:'所选会话不可用，请重新列出会话。',unverified_source:'无法核验原话来源，请回到原会话核对。',unavailable:'暂时无法完成操作，请先核对当前状态。',select_session:'请先选择操作会话。',confirmation_required:'请再次确认后执行。',not_saved:'原话未收录，请核对完整原话。',rank_unavailable:'暂时无法比较候选原话，请稍后再查。',ambiguous:'有多条可能的记录，无法唯一确定目标。请核对记录编号。',limit:'会话内容超过本次导入上限，未导入。',budget_exceeded:'超过本次核验范围，请核对原话或按编号操作。',clarify_with_literal:'请填写要删除的完整原话。'};
   class DisplayError extends Error {}
   const safeMessage=e=>e instanceof DisplayError?e.message:uncertain;
   function recordLines(r,op,sourceName){
@@ -126,7 +130,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     if(op==='read'||op==='archiveGet')return recordLines(d,op,sourceName);
     if(op==='import')return d.status==='ok'&&d.inserted===0&&count(d.referenceCount)?['本次新增 '+d.referenceCount+' 条后导入记录；未写入精选记忆。']:[uncertain];
     if(op==='save'&&identifier(d.id))return [d.created===true?'已收录这条原话。':d.created===false?'这条原话已收录过，本次未重复新增。':'是否为本次新增，尚未确认。','记录编号：'+d.id];
-    if(op==='clear'&&d.cleared===true)return ['已清除所选会话的插件资料。',count(d.removedMemories)?'删除了 '+d.removedMemories+' 条精选记忆。':partial,'DSH 自身的聊天记录未删除。'];
+    if(op==='clear'&&d.cleared===true)return ['已清除所选会话的插件资料。',clearImpact(d)||partial,'DSH 自身的聊天记录未删除。'];
     const target=identifier(recordId)?['记录编号：'+recordId]:[];
     if(op==='correct'&&typeof d.updated==='boolean')return [d.updated?'已修改记忆，来源原话未变。':'记忆未修改。',...target];
     if(['forget','forgetExact','archiveForget'].includes(op)&&typeof d.deleted==='boolean')return [d.deleted?'已删除相应的插件记录，DSH 聊天原文仍然保留。':'未删除记录。',...target];
@@ -148,13 +152,17 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       try{
         const data=await invoke(req);
         if(seq.current!==run)return;
-        setOut(data);
+        if(req.op==='previewClear'){
+          const impact=clearImpact(data);
+          if(!impact||!/^[a-f0-9]{64}$/.test(data.preview)){setErr('无法确认清理范围，请重新预览。');return;}
+          setPending({op:'clear',sessionId:req.sessionId,args:{preview:data.preview},impact});
+        }else setOut(data);
       }catch(e){if(seq.current===run)setErr(safeMessage(e))}
       finally{if(seq.current===run){lock.current=false;setBusy(false)}}
     }
     const [title,keys=[],warning]=actions[op];
     const args=()=>Object.fromEntries(keys.filter(k=>form[k]!==undefined&&form[k]!=='').map(k=>[k,k==='keywords'?form[k].split(/[,，]/).map(s=>s.trim()).filter(Boolean):['page','offset'].includes(k)?Number(form[k]):form[k]]));
-    function begin(){const req={op,sessionId:sid,args:args()};reset();if(warning)setPending(req);else dispatch(req)}
+    function begin(){const req={op,sessionId:sid,args:args()};reset();if(op==='clear')dispatch({...req,op:'previewClear'});else if(warning)setPending(req);else dispatch(req)}
     function pickRecord(id,next){const a=op==='archive'?Object.fromEntries(['from','to','role'].filter(k=>form[k]).map(k=>[k,form[k]])):{};changeOp(next);setForm({...a,id})}
     const recordRows=Array.isArray(out?.items)&&['memories','search','archive','semantic','current'].includes(op)?out.items.filter(x=>typeof x?.id==='string'):[];
     const all=catalog.flatMap(w=>w.items),matches=filtered(catalog,name,workspace).flatMap(w=>w.items);
@@ -175,7 +183,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         h('label',null,'功能 ',h('select',{'aria-label':'功能',value:group,onChange:e=>{const g=e.target.value;setGroup(g);changeOp(groups[g][0])}},...Object.keys(groups).map(g=>h('option',{key:g},g)))), ' ',
         h('label',null,'操作 ',h('select',{'aria-label':'操作',value:op,onChange:e=>changeOp(e.target.value)},...groups[group].map(x=>h('option',{key:x,value:x},actions[x][0])))),
         h('div',{style:{margin:'12px 0'}},...keys.map(field)),button(title,begin,!!pending),
-        pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：',title),h('p',null,warning),h('p',null,'工作区：',workspaceName(target),'；所选会话：',target.label),pending.args.id&&h('p',null,'记录 ID：',pending.args.id),button('取消',()=>setPending(null)),' ',button('确认执行',()=>dispatch({...pending,confirm:true})))),
+        pending&&h('div',{role:'group','aria-label':'二次确认',style:panelStyle},h('strong',null,'请再次确认：',title),h('p',null,warning),pending.impact&&h('p',null,pending.impact),h('p',null,'工作区：',workspaceName(target),'；所选会话：',target.label),pending.args.id&&h('p',null,'记录 ID：',pending.args.id),button('取消',()=>setPending(null)),' ',button('确认执行',()=>dispatch({op:pending.op,sessionId:pending.sessionId,args:pending.args,confirm:true})))),
       busy&&h('p',{role:'status'},'正在等待宿主回执…'),err&&h('p',{role:'alert'},'未能确认操作：',err),
       out!==null&&h('section',{'aria-label':'宿主回执',style:panelStyle},h('strong',null,'宿主回执'),h('div',{style:outputStyle},...lines.map((line,i)=>h('p',{key:i},line))),...recordRows.map(row=>h('div',{key:row.id,style:{margin:'6px 0',overflowWrap:'anywhere'}},row.id,' ',button('选取并查看',()=>pickRecord(row.id,op==='archive'?'archiveGet':'read')),op!=='archive'&&button('选取并修改',()=>pickRecord(row.id,'correct')),op!=='archive'&&button('选取并删除',()=>pickRecord(row.id,'forget')))),Number.isSafeInteger(out.nextPage)&&button('下一页结果',()=>{const a={...args(),page:out.nextPage};setForm({...form,page:out.nextPage});dispatch({op,sessionId:sid,args:a})}),Number.isSafeInteger(out.nextOffset)&&button('继续读取正文',()=>{const a={...args(),offset:out.nextOffset};setForm({...form,offset:out.nextOffset});dispatch({op,sessionId:sid,args:a})}),button('隐藏回执',()=>setOut(null))));
   }
@@ -183,7 +191,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','将所选旧会话的可读内容存为后导入记录。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 0.21.0'},'v0.21.0')),
+  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 1.0.0'},'v1.0.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
     h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
   const css=`

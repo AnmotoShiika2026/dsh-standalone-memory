@@ -5,11 +5,11 @@ import {catalogCache} from './catalog-cache.mjs';
 import {profileName,isLoadedSession} from './host-adapter.mjs';
 import {healthFor} from './health.mjs';
 import {validOllamaModel} from './ollama-provider.mjs';
-import {nativeUserText,nativeUserAppend} from './native-user.mjs';
+import {saveBoundary} from './modules/quotes.mjs';
 import {policyReadDenied} from './forget-host.mjs';import {consoleHistory} from './history.mjs';import {verifySemantic,rankVerified} from './semantic-host.mjs';import {verified as archiveText} from './archive-host.mjs';import {importSelected} from './import-host.mjs';
-const spec={sessions:'page',status:'',archiveOn:'',archiveOff:'',archiveResume:'',import:'',clear:'',memories:'page',search:'query',read:'id offset',correct:'id summary keywords',forget:'id',save:'text summary keywords',archive:'from to role page',archiveGet:'id from to role offset',archiveForget:'id from to role',forgetExact:'text',history:'query',semantic:'query',current:'query'};
+const spec={sessions:'page',status:'',archiveOn:'',archiveOff:'',archiveResume:'',import:'',previewClear:'',clear:'preview',memories:'page',search:'query',read:'id offset',correct:'id summary keywords',forget:'id',save:'text summary keywords',archive:'from to role page',archiveGet:'id from to role offset',archiveForget:'id from to role',forgetExact:'text',history:'query',semantic:'query',current:'query'};
 const writes=new Set('archiveOn archiveOff archiveResume import clear correct forget forgetExact archiveForget save'.split(' '));
-const strings={query:256,id:128,from:10,to:10,role:9,text:16000,summary:160};
+const strings={preview:64,query:256,id:128,from:10,to:10,role:9,text:16000,summary:160};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&[null,Object.prototype].includes(Object.getPrototypeOf(o));
 const str=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n&&v.isWellFormed();
 const fail=error=>({ok:false,error}), ok=data=>({ok:true,data});
@@ -19,7 +19,7 @@ export function createLoadedDirectory(ctx){return nativeDirectory(ctx,profileRec
 const noStatus={enabled:true,since:0,epoch:'default-daily',assistantGuarded:false};
 const status=(db,config)=>({...db?.archiveStatus()??noStatus,profileEnabled:config.conversationArchive!==false,importEnabled:config.legacyImport===true,isolated:config.sessionIsolation===true||db?.isolated===true});
 const date=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
-export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,fileImport,fileReferencePage,parseFile,isolate,referencePage,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
+export function createConsole(ctx,{use,previewClear,sourceFor,verifySource,describeClaim=r=>r,config,rank,catalog,select,directory,manualImport,fileImport,fileReferencePage,parseFile,isolate,referencePage,getSince=()=>null,directModel,ollama}){let pulling=false;const cache=catalogCache(ctx);return async (request,signal)=>{
  try{if(!plain(request)||Object.keys(request).some(k=>!['op','sessionId','args','confirm'].includes(k)))return fail('invalid_request');const {op,sessionId,confirm,args:a={}}=request;
  if(['fileImportTargets','importSelectedFile','fileImportReferences'].includes(op)){
    const listing=op==='fileImportTargets',writing=op==='importSelectedFile',page=a?.page??1;
@@ -73,6 +73,15 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
  if(['read','correct','forget','archiveGet'].includes(op)&&!str(a.id,128)||op==='correct'&&a.summary===undefined&&a.keywords===undefined||op==='save'&&!str(a.text,16000))return fail('invalid_request');
  const profile=profileName(ctx);if(!str(profile,512))return fail('unavailable');const s=await select(sessionId,op);if(!clean(s)||s.id!==sessionId)return fail('session_unavailable');const cwd=fs.realpathSync.native(s.header.cwd),startSeq=s.seq;
  const live=()=>!signal?.aborted&&profileName(ctx)===profile&&clean(s)&&s.seq===startSeq&&fs.realpathSync.native(s.header.cwd)===cwd&&(directory?directory.valid(s):typeof s.consoleLive==='function'?s.consoleLive():isLoadedSession(ctx,s));if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');
+ if(op==='previewClear'||op==='clear'){
+   if(op==='previewClear'&&confirm!==undefined)return fail('invalid_request');
+   if(op==='clear'&&!/^[a-f0-9]{64}$/.test(a.preview))return fail('confirmation_required');
+   const plan=previewClear?await previewClear(s):await use(s,false,db=>db.previewArchiveClear(s.id,startSeq-1));
+   if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');
+   if(!plan)return fail('not_found');
+   if(op==='previewClear')return ok(plan);
+   if(a.preview!==plan.preview)return fail('preview_changed');
+ }
  if(op==='status'){
    let archive;try{archive=await use(s,false,db=>status(db,config))??status(null,config);}catch{/* Unknown archive state; never substitute defaults after an error. */}
    if(!live()||directory&&!await directory.recheck(s)||!live())return fail('stale_session');
@@ -84,11 +93,13 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
  case 'archiveOn':case 'archiveOff':db.setArchiveEnabled(op==='archiveOn');return ok(status(db,config));
  case 'archiveResume':return ok({...statusAfterResume(db,config)});
  case 'import':{const r=importSelected(s,db,getSince);return r.status==='ok'?ok(r):fail(r.status);}
- case 'clear':return ok(db.clearConsoleSession(s.id,s.seq-1));
+ case 'clear':return ok(db.clearConsoleSession(s.id,startSeq-1,a.preview));
  case 'memories':{const p=db.consolePage(a.page??1);return ok({...p,items:p.items.map(describeClaim)});}
  case 'search':return ok({items:db.search(a.query,5).map(describeClaim)});
  case 'read':{const r=db.read(a.id,a.offset??0,1000);return r?ok(describeClaim(verifySource?verifySource(ctx,db,r,s):r)):fail('not_found');}
- case 'save':{const src=sourceFor(s,a.text),e=s.eventAt(src.source.seq);if(!nativeUserAppend(e)||nativeUserText(e.data)===null)return fail('unverified_source');for(let n=e.seq+1;n<s.seq;n++){const later=s.eventAt(n);if(!s.isOwnSeq(n)||later?.seq!==n)return fail('unverified_source');if(later.type==='user/message'&&later.data?.source?.kind==='user'){const raw=nativeUserText(later.data);if(typeof raw!=='string'||later.surfaceOp!=='append'||later.sourceEventSeqs!==undefined||policy.historyDirective(raw)==='retract'&&!db.resolvedWithdrawal(s.id,n,raw))return fail('privacy_boundary');}}
+ case 'save':{const src=sourceFor(s,a.text),boundary=saveBoundary(s,db,src.source.seq);
+ if(boundary)return fail(boundary);
+ const e=s.eventAt(src.source.seq);
  const original=e.data.content[0].text,prefix=/^请记住[:：]/u.exec(original)?.[0];if(prefix&&src.text===original){src.text=original.slice(prefix.length);if(!src.text.trim())return fail('not_saved');src.source={...src.source,utf16Offset:prefix.length,utf16Length:src.text.length};}const r=db.save({...src,summary:a.summary,keywords:a.keywords},original);return r?.id||typeof r==='string'?ok(r):fail('not_saved');}
  case 'correct':return db.correct(a.id,a)?ok({updated:true}):fail('not_found');
  case 'forgetExact':{if(!str(a.text,16000))return fail('invalid_request');const src=sourceFor(s,a.text),e=s.eventAt(src.source.seq);if(e.data.content[0].text!==a.text||e.sourceEventSeqs!==undefined)return fail('not_found');const hit=db.historyLiteralTarget(a.text);if(hit?.sid===s.id&&hit.seq===e.seq){const r=db.revokeVerifiedLiteral(a.text,s.id,e.seq,hit.archiveId,hit.archiveTime,hit.linkedId);return r.deleted?ok(r):fail('not_found');}if(hit?.status)return fail(hit.status);const r=db.forgetConsoleLiteral(a.text,s.id,e.seq);return r.deleted?ok(r):fail(r.status);}
@@ -99,6 +110,6 @@ export function createConsole(ctx,{use,sourceFor,verifySource,describeClaim=r=>r
  case 'current':return ok({items:policy.recallAutomatic(db,a.query)});
  case 'semantic':{const budget={signal:AbortSignal.timeout(1800),left:512,units:65536},items=[];for(const id of db.semanticPool(64)){if(!live()||budget.signal.aborted)break;const hit=await verifySemantic(ctx,s,db,id,budget,live);if(hit)items.push(hit);}if(!items.length||budget.signal.aborted)return ok({items:[],status:'no_verified_candidates'});if(directory&&!await directory.recheck(s))return fail('stale_session');const r=await rankVerified(rank,a.query,items,{db,s,live,signal,isolated:config.sessionIsolation===true});if(!r.ok)return fail(r.code??'rank_unavailable');budget.signal=AbortSignal.timeout(1800);const out=[];for(const {id} of r.candidates.slice(0,2)){const before=items.find(h=>h.id===id),h=before&&await verifySemantic(ctx,s,db,id,budget,live);if(h&&h.raw===before.raw&&db.historyAllowed(h.source.sessionId,h.source.seq,h.raw)&&!budget.signal.aborted)out.push({id,text:Array.from(h.text).slice(0,120).join(''),source:h.source});}return ok({items:out,claimStatus:'candidates_only'});}
  }});if(!live()||directory&&!await directory.recheck(s))return fail('stale_session');if(result!==undefined)return result;if(['search','history','current','semantic','memories','archive'].includes(op))return ok({items:[],page:a.page??1,nextPage:null});return fail('not_found');
- }catch(err){return fail(err?.code==='STM_PRIVACY_BOUNDARY'?'privacy_boundary':'unavailable');}
+ }catch(err){if(err?.code==='STALE_CLEAR')return fail('preview_changed');return fail(err?.code==='STM_PRIVACY_BOUNDARY'?'privacy_boundary':'unavailable');}
 };}
 function statusAfterResume(db,config){const resumed=db.resumeArchiveReplies();return {...status(db,config),resumed};}

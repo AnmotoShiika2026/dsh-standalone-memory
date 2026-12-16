@@ -13,4 +13,11 @@ export const isLoadedSession = (ctx, session) => sessionsService(ctx).get(sessio
 export const sessionPersistence = ctx => ctx.get('sessionPersistence');
 export const optionalSessionPersistence = ctx => ctx.get?.('sessionPersistence');
 export const sessionProjectionCache = ctx => ctx.get('sessionProjectionCache');
+// Cache only: a miss on the current API must not revive an older snapshot.
+export function cachedSessionTitle(ctx,header){
+  const projections=ctx.get('sessionProjections');
+  const read=projections?.getProjectionsFromCache;
+  if(typeof read==='function')return read.call(projections,header,['title'])?.values?.title;
+  return sessionProjectionCache(ctx)?.cachedSnapshot(header,['title'])?.values?.title;
+}
 export const workspaceRegistry = ctx => ctx.get('workspaceRegistry');

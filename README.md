@@ -19,7 +19,7 @@
 拿到经维护者确认的**本地发行包和独立 SHA-256** 后，在 PowerShell 执行；把 `desktop` 换成你实际使用的 profile。不要用开发包替代：
 
 ```powershell
-$pkg = 'C:\Downloads\dsh-standalone-memory-0.21.0.tgz'
+$pkg = 'C:\Downloads\dsh-standalone-memory-1.0.0.tgz'
 $expected = '<发行方公布的 SHA-256>'
 if ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash -ne $expected) { throw '安装包校验失败' }
 dsh --version

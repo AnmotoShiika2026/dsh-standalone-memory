@@ -14,7 +14,8 @@ const statements = [
   [statement(`${topicGroup}我${contrast}`), true]
 ];
 const questions = [
-  new RegExp(`^我的${topicGroup}现在(?:更)?${preference}(?:什么|哪种|哪款)[？?]?$`, 'u'),
+  ...['我的{topic}', '{topic}[，,]?我'].map(subject => new RegExp(
+    `^${subject.replace('{topic}', topicGroup)}(?:现在|目前|如今)(?:更)?${preference}(?:什么|哪一?[种款])[？?]?$`, 'u')),
   new RegExp(`^我现在(?:更)?${preference}什么样的${topicGroup}[？?]?$`, 'u')
 ];
 const framing = /不|没|别|勿|未|无须|除非|仅|临时|这次|今天|偶尔|暂时|可能|也许|大概|好像|似乎|或许|猜|考虑|犹豫|还是|或|和|以及|如果|假|但|却|才怪|开玩笑|角色|扮演|台词|故事|剧本|示例|举例|比如|据|说|转述|复述|别人|对方|我|你|他|她|咱|朋友|同事|老板|家人|妈妈|爸爸|弟弟|姐姐|要求|命令|希望|喜欢|偏爱|偏好|以前|现在|一直|通常|改为|改成|的时|的话|时候|时才|而非|以外|以为|而是|确实吗|吗|吧|呢|是否|什么|哪种|哪款/u;
@@ -52,14 +53,35 @@ function question(text) {
   return null;
 }
 
-function recall(db, topic, now) {
-  const hits = db.conceptCandidates([key(topic)], 20);
-  if (!hits.length) return null; // Old databases lack this projection.
-  if (hits.length >= 20) return [];
+function recall(db, topic, now, resolve) {
+  const stable = db.preferenceGuard?.();
+  const concept = key(topic);
+  const hits = db.conceptCandidates([concept], 20);
+  if (!hits.length) return []; // A legacy literal is historical evidence only.
+  const saturated = hits.length >= 20;
+  if (saturated && !stable) return [];
   const active = hits.filter(hit => hit.state === 'active');
-  if (active.length !== 1) return [];
-  const [hit] = active;
+  if (!saturated && !active.length) return [];
+  const current = db.preferenceProjection?.(topic, now, resolve);
+  if (!['affirmed','replaced'].includes(current?.state) || !current.row) return [];
+  // When every position in the candidate window belongs to a supersession
+  // chain, the window cannot establish its beginning. Keep the full projection
+  // above for denials and retain exact-position lookup for reaffirmations.
+  if (saturated && current.state === 'replaced' && active.length === 1 &&
+      hits.every(hit => hit === active[0] || hit.state === 'superseded')) return [];
+  // Equal assertions can own distinct quotes. Resolve by native position,
+  // never by index order or text alone (a denial may intervene).
+  const matches = saturated
+    ? db.preferenceAt?.(concept, current.row.sid, current.row.seq) ?? []
+    : active.filter(hit => {
+        const source = db.read(hit.id, 0, 1)?.source;
+        return source?.sessionId === current.row.sid && source.seq === current.row.seq;
+      });
+  if (matches.length !== 1) return [];
+  const [hit] = matches;
   const row = db.read(hit.id, 0, 160);
+  if (!row || row.state !== 'active' || row.summary !== hit.summary ||
+      row.type !== hit.type || row.expires !== hit.expires) return [];
   const fact = frame(row?.text);
   const source = row?.source;
   if (!fact || fact.topic !== topic || !hit.summary || hit.type !== 'preference' ||
@@ -67,6 +89,9 @@ function recall(db, topic, now) {
       row.evidence?.value !== fact.value || hit.expires && hit.expires <= now ||
       source?.kind !== 'host-user-quote' || source.block !== 0 || source.utf16Offset !== 0 ||
       source.utf16Length !== row.text.length || !db.historyAllowed(source.sessionId, source.seq, row.text)) return [];
+  if (current.value !== fact.value ||
+      current.row?.sid !== source.sessionId || current.row.seq !== source.seq || current.row.text !== row.text) return [];
+  if (stable && !stable()) return [];
   return [{id:hit.id, type:hit.type, summary:row.text, currentValue:fact.value, source}];
 }
 module.exports = {item, question, recall, frame};

@@ -43,15 +43,64 @@ const visibleV2 = `(coalesce(json_extract(m.source,'$.kind'),'')<>'host-user-quo
 // just that claimant. An indexed EXISTS never treats a truncated list as unique.
 const unblockedSlot = `(NOT EXISTS(SELECT 1 FROM mem_reverse_pending p WHERE p.slot=a.slot) AND NOT EXISTS(SELECT 1 FROM mem_future_v1 t WHERE t.slot=a.slot))`;
 function sessionProject(workspace,id){return 'session:'+createHash('sha256').update(JSON.stringify([workspace,id])).digest('hex');}
+// A hash of the original host envelope is evidence, not a grant. Never infer it on read.
+function historyFingerprint(sid,seq,raw,messageId,time){
+  if(typeof messageId!=='string'||!messageId||!messageId.isWellFormed()||!Number.isSafeInteger(time))return null;
+  return createHash('sha256').update(JSON.stringify([sid,seq,messageId,time,raw])).digest('hex');
+}
+function nativeHistoryMatch(db,project,sid,seq,raw,messageId,time){
+  const fingerprint=historyFingerprint(sid,seq,raw,messageId,time);
+  return !!fingerprint&&!!db.prepare('SELECT 1 FROM history_native_v1 WHERE project=? AND sid=? AND seq=? AND fingerprint=?')
+    .get(project,sid,seq,fingerprint);
+}
 class Store {
-  #path; #db; #project; #workspace; #sid; #archive; #insideTransaction=false;
-  constructor(dbPath, project, {sessionId=null,actorId=null,globalIsolation}={}) {
+  #path; #db;
+  everydayIdentity(){return Store.#fileIdentity(this.#path);}
+  static #fileIdentity(file){
+    const stat=require('node:fs').statSync(file,{bigint:true});
+    if(!stat.isFile()||!stat.ino)throw Error('No stable database identity');
+    return createHash('sha256').update([stat.dev,stat.ino,stat.birthtimeNs].join(':')).digest('hex');
+  }
+  #project; #workspace; #sid; #actor; #archive; #insideTransaction=false;
+  // Pin before yielding to the host. Never reopen through the migrating writer.
+  static pinHistoryFile(file,workspace,sid,globalIsolation){
+    if(typeof globalIsolation!=='boolean')throw TypeError('Invalid history scope');
+    const identity=Store.#fileIdentity(file);
+    return ()=>{
+      if(Store.#fileIdentity(file)!==identity)throw Error('History database changed');
+      return new Store(file,workspace,{actorId:sid,globalIsolation,sessionId:globalIsolation?sid:null},identity);
+    };
+  }
+  #historyIdentity; #historyVersion; #projectionIdentity;
+  historyCurrent(){
+    return !!this.#historyIdentity&&this.everydayIdentity()===this.#historyIdentity&&
+      this.#db.prepare('PRAGMA data_version').get().data_version===this.#historyVersion;
+  }
+  constructor(dbPath, project, {sessionId=null,actorId=null,globalIsolation,pagedProjection=false}={},historyIdentity) {
     this.#workspace=string(project,'project',4096);
+    this.#actor=actorId===null?null:string(actorId,'session',512);
     this.#sid=sessionId===null?null:string(sessionId,'session',512);
     // Not an absolute path: cannot collide with a host canonical workspace key.
     this.#project=this.#sid===null?project:sessionProject(project,this.#sid);
-    this.#path=dbPath;this.#db = new DatabaseSync(dbPath);
+    this.#path=dbPath;
+    if(historyIdentity){
+      this.#db=new DatabaseSync(dbPath,{readOnly:true});
+      try{
+        this.#historyIdentity=historyIdentity;
+        this.#historyVersion=this.#db.prepare('PRAGMA data_version').get().data_version;
+        if(require('./session-isolation.cjs').selected(this.#db,project,this.#actor)){
+          this.#sid=this.#actor;this.#project=sessionProject(project,this.#actor);
+        }
+        if(!this.isolated&&this.#db.prepare("SELECT 1 FROM sqlite_schema WHERE name='deferred_share_v1'").get()&&
+          this.#db.prepare('SELECT 1 FROM deferred_share_v1 WHERE workspace=? LIMIT 1').get(project))throw Error('History routing pending');
+        if(!this.#db.prepare('SELECT 1 FROM curated_policy_epoch_v1 WHERE project=?').get(this.#project)||!this.historyCurrent())
+          throw Error('History policy unavailable');
+        return;
+      }catch(e){this.#db.close();throw e;}
+    }
+    this.#db = new DatabaseSync(dbPath);
     try {
+      if(pagedProjection===true)this.#projectionIdentity=this.everydayIdentity();
       this.#db.exec('PRAGMA busy_timeout=3000');const iso=require('./session-isolation.cjs');iso.install(this.#db);
       if(actorId!==null&&iso.selected(this.#db,project,string(actorId,'session',512))){this.#sid=actorId;this.#project=iso.domain(project,actorId);}
       this.#db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;
@@ -94,6 +143,12 @@ class Store {
         CREATE INDEX IF NOT EXISTS mem_meta_slot ON mem_meta(slot,state,r);
         CREATE INDEX IF NOT EXISTS mem_quote_tail ON mem(project,substr(rtrim(CAST(raw AS TEXT),'。！!.'),-1));
         CREATE TABLE IF NOT EXISTS history_permit_v2(project TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(project,sid,seq)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS history_native_v1(project TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(project,sid,seq)) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS history_native_delete_v1 AFTER DELETE ON history_permit_v2 BEGIN
+          DELETE FROM history_native_v1 WHERE project=OLD.project AND sid=OLD.sid AND seq=OLD.seq; END;
+        CREATE TRIGGER IF NOT EXISTS history_native_move_v1 AFTER UPDATE OF project ON history_permit_v2 BEGIN
+          UPDATE history_native_v1 SET project=NEW.project WHERE project=OLD.project AND sid=OLD.sid AND seq=OLD.seq; END;
+        CREATE TABLE IF NOT EXISTS history_stop_v1(workspace TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(workspace,sid,seq)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS history_denied(project TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(project,sid,seq)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS history_resolved(project TEXT NOT NULL,sid TEXT NOT NULL,seq INTEGER NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(project,sid,seq)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS history_gap_v1(project TEXT NOT NULL,sid TEXT NOT NULL,lo INTEGER NOT NULL,hi INTEGER NOT NULL,PRIMARY KEY(project,sid,hi)) WITHOUT ROWID;
@@ -183,7 +238,15 @@ class Store {
   // No backfill: old databases may have physically deleted forgotten source pointers.
   // Only an independently observed, exact committed append can mint a new permit.
   #validPosition(sid,seq) { return typeof sid==='string' && !!sid.length && sid.length<=512 && Number.isSafeInteger(seq) && seq>=0; }
+  #stopped(sid,seq){
+    return !!this.#db.prepare('SELECT 1 FROM history_stop_v1 WHERE workspace=? AND sid=? AND seq=?').get(this.#workspace,sid,seq);
+  }
+  // A negative check is never a grant: native identity and the whole text still need verification.
+  historyStopped(sid,seq){
+    return !this.#validPosition(sid,seq)||this.#stopped(sid,seq);
+  }
   #behindFloor(sid,seq) {
+    if(this.#stopped(sid,seq))return true;
     if(this.#sid!==null && sid!==this.#sid)return true;
     if(this.#sid===null&&(this.sessionSelected(sid)||this.#db.prepare('SELECT 1 FROM shared_source_cut_v1 WHERE workspace=? AND sid=? AND cut>=?').get(this.#workspace,sid,seq)))return true;
     // Revocations are keyed by the native event, not by the mode used to read it.
@@ -198,12 +261,17 @@ class Store {
   }
   // A history permit pins the entire native append. Claim it exactly once in
   // the same transaction as all quotes, index rows and supersession links.
-  saveCaptureTurn(sid,seq,raw,items) {
+  saveCaptureTurn(sid,seq,raw,items,native) {
     if(!this.#validPosition(sid,seq)||!Array.isArray(items)||items.length>12)throw Error('Invalid capture batch');
     const {historyDirective}=require('./auto-policy.cjs');
     if(historyDirective(raw)!=='allow')return [];
     return this.#tx(()=>{
       if(this.#db.prepare('SELECT 1 FROM history_permit_v2 WHERE project=? AND sid=? AND seq=?').get(this.#project,sid,seq)||!this.observeHistory(sid,seq,raw))return [];
+      if(native!==undefined){
+        const fingerprint=historyFingerprint(sid,seq,raw,native.messageId,native.time);
+        if(!fingerprint)throw Error('Invalid native history identity');
+        this.#db.prepare('INSERT INTO history_native_v1 VALUES(?,?,?,?)').run(this.#project,sid,seq,fingerprint);
+      }
       let end=0;
       return items.map(c=>{
         const {kind,sessionId,seq:sourceSeq,block,utf16Offset:i,utf16Length:n}=c.source;
@@ -253,15 +321,15 @@ class Store {
   }
   #futureRoots(slot){return this.#db.prepare(`SELECT m.rowid r,m.id,m.raw,a.expires FROM mem_meta a JOIN mem m ON m.rowid=a.r WHERE m.project=? AND a.slot=? AND a.state='active' LIMIT 2`).all(this.#project,slot);}
   #futureClean(r,now){return (!r.expires||r.expires>now)&&!this.#db.prepare('SELECT 1 FROM mem_auto_hold WHERE r=? UNION ALL SELECT 1 FROM mem_disputed WHERE prior=? OR revision=? LIMIT 1').get(r.r,r.r,r.r)&&this.#wholeQuote(r.r);}
-  saveFutureTurn(sid,seq,raw,eventMs,zone){
+  saveFutureTurn(sid,seq,raw,eventMs,zone,native){
     const f=require('./future-choice.cjs'),p=f.future(raw),at=f.monday(eventMs,zone);
-    if(!p||at===null)return this.saveCaptureTurn(sid,seq,raw,[]);
+    if(!p||at===null)return this.saveCaptureTurn(sid,seq,raw,[],native);
     return this.#tx(()=>{
       const slot=this.#futureSlot(p.activity),roots=slot&&this.#futureRoots(slot),old=roots?.length===1&&roots[0];
       const prev=old&&f.standing(Buffer.from(old.raw).toString('utf8')),proof=prev&&this.#futureClean(old,eventMs);
       const pending=old&&this.#db.prepare('SELECT 1 FROM mem_future_v1 WHERE prior=?').get(old.r);
-      if(!proof||prev.activity!==p.activity||prev.value===p.value||(proof.pos.sessionId===sid&&proof.pos.seq>=seq)||(!pending&&!this.automaticEvidenceRow(old.id)[0]?.summary))return this.saveCaptureTurn(sid,seq,raw,[]);
-      const rows=this.saveCaptureTurn(sid,seq,raw,[{text:raw,summary:raw,type:'plan',searchOnly:true,source:{kind:'host-user-quote',sessionId:sid,seq,block:0,utf16Offset:0,utf16Length:raw.length}}]);
+      if(!proof||prev.activity!==p.activity||prev.value===p.value||(proof.pos.sessionId===sid&&proof.pos.seq>=seq)||(!pending&&!this.automaticEvidenceRow(old.id)[0]?.summary))return this.saveCaptureTurn(sid,seq,raw,[],native);
+      const rows=this.saveCaptureTurn(sid,seq,raw,[{text:raw,summary:raw,type:'plan',searchOnly:true,source:{kind:'host-user-quote',sessionId:sid,seq,block:0,utf16Offset:0,utf16Length:raw.length}}],native);
       if(rows.length!==1||!rows[0].created||!this.historyAllowed(sid,seq,raw))return [];
       const revision=this.#db.prepare('SELECT rowid FROM mem WHERE id=?').get(rows[0].id).rowid;
       if(pending){ // A second promise is not an ordered replacement of the first.
@@ -299,11 +367,32 @@ class Store {
       if(!this.#db.prepare('SELECT 1 FROM history_denied WHERE project=? AND sid=? AND seq=?').get(p,sid,seq)){
         this.#archive.denyIn(p,sid,seq,false);
         this.#db.prepare('INSERT INTO history_denied VALUES(?,?,?)').run(p,sid,seq);
+        // A refusal also revokes outstanding questions from peer sessions in this scope.
+        if(this.#db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='everyday_clarification_v1'").get())
+          this.#db.prepare('DELETE FROM everyday_clarification_v1 WHERE project=?').run(p);
       }
       this.#db.prepare('DELETE FROM history_permit_v2 WHERE project=? AND sid=? AND seq=?').run(p,sid,seq);
     }
   }
   resolvedWithdrawal(sid,seq,raw){return !!this.#db.prepare('SELECT 1 FROM history_resolved WHERE project=? AND sid=? AND seq=? AND digest=?').get(this.#project,sid,seq,createHash('sha256').update(raw).digest('hex'));}
+  // Stop use of one authenticated proposal, without deleting its text, turning
+  // off archiving, rolling back changes, or vetoing earlier/later sources.
+  stopPrecedingUse(sid,seq,raw,previous){
+    const policy=require('./auto-policy.cjs');
+    if(!this.#validPosition(sid,seq)||!policy.stopPlacement(raw)||!previous)return false;
+    const {seq:pos,raw:text,messageId,time}=previous;
+    if(!this.#validPosition(sid,pos)||pos>=seq||seq-pos>32||!policy.singlePlacement(text))return false;
+    return this.#tx(()=>{
+      if(this.#behindFloor(sid,pos)||!this.historyAllowed(sid,pos,text,messageId,time))return false;
+      const workspace=this.#workspace,other=sessionProject(workspace,sid);
+      this.#db.prepare('INSERT INTO history_stop_v1 VALUES(?,?,?)').run(workspace,sid,pos);
+      this.#db.prepare('DELETE FROM history_permit_v2 WHERE project IN (?,?) AND sid=? AND seq=?').run(workspace,other,sid,pos);
+      this.#db.prepare(`INSERT OR IGNORE INTO mem_sealed_v1 SELECT rowid FROM mem WHERE project IN (?,?)
+        AND json_extract(source,'$.kind')='host-user-quote' AND json_extract(source,'$.sessionId')=?
+        AND json_extract(source,'$.seq')=?`).run(workspace,other,sid,pos);
+      return true;
+    });
+  }
   withdrawPreceding(sid,seq,raw,previous){
     if(!this.#validPosition(sid,seq)||!require('./auto-policy.cjs').previousWithdrawal(raw))return false;
     return this.#tx(()=>{this.#denyEvent(sid,seq);
@@ -316,6 +405,9 @@ class Store {
         const rows=this.#db.prepare("SELECT id FROM mem WHERE project=? AND json_extract(source,'$.kind')='host-user-quote' AND json_extract(source,'$.sessionId')=? AND json_extract(source,'$.seq')=?").all(this.#project,sid,pos);
         const prior=rows.length===1?this.#rollbackPrior(rows[0].id):null;
         for(const row of rows)this.forget(row.id);this.#denyEvent(sid,pos);
+        // Skip only this resolved source before parsing. The directive itself
+        // must remain visible to the scanner so it can verify the receipt.
+        this.#db.prepare('INSERT OR IGNORE INTO history_stop_v1 VALUES(?,?,?)').run(this.#workspace,sid,pos);
         if(prior!==null)this.#db.prepare("UPDATE mem_meta SET state='active' WHERE r=? AND state='superseded'").run(prior);
         this.#db.prepare('INSERT OR IGNORE INTO history_resolved VALUES(?,?,?,?)').run(this.#project,sid,seq,createHash('sha256').update(raw).digest('hex'));
       return true;
@@ -334,9 +426,35 @@ class Store {
     });
   }
   // Enumerate only the current profile/project's previously observed permits. Never list global logs.
+  // A stale permit is not permission even to open a cold session. Test the
+  // same barriers at enumeration and at exact whole-message verification.
+  #historyPermitFilter(requireNative=true,strictFormat=false){
+    const witness=`EXISTS (SELECT 1 FROM history_native_v1 n WHERE n.project=p.project AND n.sid=p.sid AND n.seq=p.seq
+         ${strictFormat?"AND typeof(n.fingerprint)='text' AND length(CAST(n.fingerprint AS BLOB))=64":''}
+         AND length(n.fingerprint)=64 AND n.fingerprint NOT GLOB '*[^0-9a-f]*')`;
+    return `${requireNative?witness+' AND ':''}NOT EXISTS (SELECT 1 FROM history_denied d WHERE d.project IN ($workspace,$private) AND d.sid=p.sid AND d.seq=p.seq)
+       AND NOT EXISTS (SELECT 1 FROM history_stop_v1 s WHERE s.workspace=$workspace AND s.sid=p.sid AND s.seq=p.seq)
+       AND NOT EXISTS (SELECT 1 FROM history_floor f WHERE f.project IN ($workspace,$private) AND f.sid=p.sid AND f.seq>=p.seq)
+       AND NOT EXISTS (SELECT 1 FROM history_gap_v1 g WHERE g.project IN ($workspace,$private) AND g.sid=p.sid AND p.seq BETWEEN g.lo AND g.hi)
+       AND ($isolated OR (NOT EXISTS (SELECT 1 FROM isolated_session_v1 i WHERE i.workspace=$workspace AND i.sid=p.sid)
+         AND NOT EXISTS (SELECT 1 FROM shared_source_cut_v1 c WHERE c.workspace=$workspace AND c.sid=p.sid AND c.cut>=p.seq)))`;
+  }
+  #historyParams(sid){
+    return {$project:this.#project,$workspace:this.#workspace,$private:sessionProject(this.#workspace,sid),
+      $isolated:Number(this.isolated),$sid:sid};
+  }
   historySessions(except,limit) {
     integer(limit,1,32);
-    return this.#db.prepare('SELECT DISTINCT sid FROM history_permit_v2 WHERE project=? AND sid<>? ORDER BY sid LIMIT ?').all(this.#project,except,limit).map(r=>r.sid);
+    const candidates=this.#db.prepare(`SELECT DISTINCT p.sid FROM history_permit_v2 p WHERE p.project=? AND p.sid<>?
+      AND NOT EXISTS (SELECT 1 FROM history_stop_v1 s WHERE s.workspace=? AND s.sid=p.sid AND s.seq=p.seq)
+      ORDER BY p.sid LIMIT ?`).all(this.#project,except,this.#workspace,limit).map(r=>r.sid);
+    if(!this.#historyIdentity)return candidates;
+    if(this.isolated)return [];
+    const eligible=this.#db.prepare(`SELECT 1 FROM history_permit_v2 p WHERE p.project=$project AND p.sid=$sid
+      AND ${this.#historyPermitFilter()} LIMIT 1`);
+    const result=candidates.filter(id=>this.#validPosition(id,0)&&eligible.get(this.#historyParams(id)));
+    if(candidates.length===limit&&result.length<limit)result.truncated=true;
+    return result;
   }
   historyAnnotation(sid,seq,raw,start,length,verified=[],locate=false){
     if(!this.#validPosition(sid,seq)||!Number.isSafeInteger(start)||!Number.isSafeInteger(length)||length<=0||start<0||start+length>raw.length)return null;
@@ -348,13 +466,23 @@ class Store {
     const row=this.#db.prepare(`SELECT n.source destination,n.dedup destinationDigest FROM mem_visible_v2 m JOIN mem_meta a ON a.r=m.rowid JOIN mem_change c ON c.old=m.rowid JOIN mem_visible_v2 n ON n.rowid=c.new AND n.project=m.project JOIN history_permit_v2 hp ON hp.project=n.project AND hp.sid=json_extract(n.source,'$.sessionId') AND hp.seq=json_extract(n.source,'$.seq') WHERE m.project=? AND m.dedup=? AND m.source=? AND m.raw=? AND a.state='superseded' AND json_extract(n.source,'$.kind')='host-user-quote' `).get(this.#project,hash,source,Buffer.from(text));
     if(!row)return null;const p=JSON.parse(row.destination);
     if(locate==='direct-span')return p; if(locate)return {id:p.sessionId,seq:p.seq};
-    if(p.sessionId!==sid){const c=verified.find(v=>v.id===p.sessionId&&v.seq===p.seq);if(!c||!this.historyAllowed(c.id,c.seq,c.raw)||p.block!==0||p.utf16Offset<0||p.utf16Length<=0||p.utf16Offset+p.utf16Length>c.raw.length)return null;
+    if(this.#historyIdentity||p.sessionId!==sid){const c=verified.find(v=>v.id===p.sessionId&&v.seq===p.seq);if(!c||this.#historyIdentity&&!this.matchesNativeHistory(c.id,c.seq,c.raw,c.messageId,c.time)||!this.historyAllowed(c.id,c.seq,c.raw)||p.block!==0||p.utf16Offset<0||p.utf16Length<=0||p.utf16Offset+p.utf16Length>c.raw.length)return null;
       const digest=createHash('sha256').update(row.destination).update('\0').update(c.raw.slice(p.utf16Offset,p.utf16Offset+p.utf16Length)).digest('hex');if(digest!==row.destinationDigest)return null;}
     return {state:'superseded'};
   }
-  historyAllowed(sid,seq,raw) {
+  matchesNativeHistory(sid,seq,raw,messageId,time){
+    return nativeHistoryMatch(this.#db,this.#project,sid,seq,raw,messageId,time);
+  }
+  historyAllowed(sid,seq,raw,messageId,time) {
     if(!this.#validPosition(sid,seq)||require('./auto-policy.cjs').historyDirective(raw)!=='allow')return false;
-    return !!this.#db.prepare('SELECT 1 FROM history_permit_v2 WHERE project=? AND sid=? AND seq=? AND digest=?').get(this.#project,sid,seq,createHash('sha256').update(raw).digest('hex'));
+    if(arguments.length>3&&!this.matchesNativeHistory(sid,seq,raw,messageId,time))return false;
+    if(this.#historyIdentity){
+      if(this.isolated&&sid!==this.#sid)return false;
+      return !!this.#db.prepare(`SELECT 1 FROM history_permit_v2 p WHERE p.project=$project AND p.sid=$sid
+        AND p.seq=$seq AND p.digest=$digest AND ${this.#historyPermitFilter(false)}`).get({
+          ...this.#historyParams(sid),$seq:seq,$digest:createHash('sha256').update(raw).digest('hex')});
+    }
+    return !this.#stopped(sid,seq)&&!!this.#db.prepare('SELECT 1 FROM history_permit_v2 WHERE project=? AND sid=? AND seq=? AND digest=?').get(this.#project,sid,seq,createHash('sha256').update(raw).digest('hex'));
   }
   #scope() { return createHash('sha256').update(this.#project).digest('hex'); }
   #index(rowid, text, summary, ks, searchOnly=false) {
@@ -429,6 +557,22 @@ class Store {
   #rollbackPrior(id){
     const edge=this.#db.prepare(`SELECT c.old p,c.new n,a.slot FROM mem_visible_v3 m JOIN mem_meta a ON a.r=m.rowid JOIN mem_change c ON c.new=m.rowid JOIN mem_visible_v3 prior ON prior.rowid=c.old AND prior.project=m.project JOIN mem_meta b ON b.r=c.old WHERE m.project=? AND m.id=? AND a.state='active' AND b.state='superseded' AND b.slot=a.slot AND a.slot<>'' AND NOT EXISTS(SELECT 1 FROM mem_change WHERE old=c.new) AND NOT EXISTS(SELECT 1 FROM mem_meta WHERE slot=a.slot AND state='active' AND r<>c.new) AND NOT EXISTS(SELECT 1 FROM mem_auto_hold WHERE r IN(c.old,c.new)) AND NOT EXISTS(SELECT 1 FROM mem_disputed WHERE prior IN(c.old,c.new) OR revision IN(c.old,c.new)) LIMIT 2`).all(this.#project,id);
     if(edge.length!==1)return null;const {p,n}=edge[0],b=this.#wholeQuote(p),c=this.#wholeQuote(n);
+    if(b&&c&&!this.#behindFloor(b.pos.sessionId,b.pos.seq)&&!this.#behindFloor(c.pos.sessionId,c.pos.seq)){
+      const {frame}=require('./scoped-preference.cjs'),before=frame(b.raw),after=frame(c.raw);
+      if(after?.change&&before?.topic===after.topic){
+        if(b.pos.sessionId===c.pos.sessionId)return b.pos.seq<c.pos.seq?p:null;
+        // Sequence numbers from different streams are incomparable. Require
+        // both original user timestamps before the withdrawal erases one.
+        if(!this.archiveStatus().enabled)return null;
+        const stamp=({pos,raw})=>{
+          const row=this.#db.prepare("SELECT id FROM archive WHERE project=? AND sid=? AND seq=? AND userSeq=seq AND role='user'").get(this.#project,pos.sessionId,pos.seq);
+          const a=row&&this.archiveModelSource(row.id);
+          if(a?.text===raw&&a.digest===createHash('sha256').update(raw).digest('hex')&&
+              Number.isSafeInteger(a.ts)&&a.ts>=0&&a.ts<=Date.now())return a.ts;
+        };
+        return stamp(b)<stamp(c)?p:null;
+      }
+    }
     return b?.frame?.kind==='reverse'&&c?.frame?.kind==='reverse'&&b.frame.key===c.frame.key&&b.frame.current===c.frame.prior&&b.pos.sessionId===c.pos.sessionId&&b.pos.seq<c.pos.seq?p:null;
   }
   #link(old,next){
@@ -440,7 +584,7 @@ class Store {
     if(!x)return null;
     const pos=JSON.parse(x.source),raw=Buffer.from(x.raw).toString('utf8');
     if(pos.kind!=='host-user-quote'||pos.block!==0||pos.utf16Offset!==0||pos.utf16Length!==raw.length||x.summary!==raw||!this.historyAllowed(pos.sessionId,pos.seq,raw))return null;
-    return {pos,frame:require('./value-frame.cjs').parseValueFrame(raw)};
+    return {pos,raw,frame:require('./value-frame.cjs').parseValueFrame(raw)};
   }
   #repairReverse(row,slot,frame){
     // Only an isolated, strictly later, whole-append successor may discharge
@@ -488,7 +632,167 @@ class Store {
     });
   }
   consolePage(page=1){integer(page,1,100000);const hits=this.#db.prepare('SELECT DISTINCT id FROM mem_visible_v3 WHERE project=? ORDER BY id LIMIT 21 OFFSET ?').all(this.#project,(page-1)*20);return {page,nextPage:hits.length>20?page+1:null,items:hits.slice(0,20).map(({id})=>{const {type,state,summary,claimStatus}=this.read(id,0,1);return {id,type,state,summary,claimStatus};})};}
-  clearConsoleSession(sid,last){string(sid,'session',512);integer(last,-1,Number.MAX_SAFE_INTEGER);if(this.#sid&&sid!==this.#sid)throw Error('Scope');return this.#tx(()=>{const rows=this.#db.prepare("SELECT id FROM mem WHERE project=? AND json_extract(source,'$.sessionId')=?").all(this.#project,sid);for(const r of rows)this.forget(r.id);if(last>=0){for(const p of [this.#workspace,sessionProject(this.#workspace,sid)]){this.#db.prepare('INSERT INTO history_floor VALUES(?,?,?) ON CONFLICT(project,sid) DO UPDATE SET seq=max(seq,excluded.seq)').run(p,sid,last);this.#db.prepare('DELETE FROM history_permit_v2 WHERE project=? AND sid=? AND seq<=?').run(p,sid,last);this.#archive.denyIn(p,sid,last,true);}}return {cleared:true,removedMemories:rows.length};});}
+  // Omitted last = offline purge through the latest archive/reference. Console
+  // clears also forget the selected project's memories, even beyond that cut.
+  static #planClear(db,workspace,project,sid,last){
+    string(sid,'session',512);
+    const panel=last!==undefined, scopes=[workspace,sessionProject(workspace,sid),sid];
+    if(panel)integer(last,-1,Number.MAX_SAFE_INTEGER);
+    const cut=panel?last:db.prepare(`SELECT max(seq) seq FROM (
+      SELECT max(seq) seq FROM archive WHERE project IN (?,?) AND sid=? UNION ALL
+      SELECT max(seq) seq FROM import_reference_v1 WHERE project IN (?,?) AND sid=?)`).get(...scopes,...scopes).seq??-1;
+    const digest=createHash('sha256').update(JSON.stringify([workspace,project,sid,panel,cut]));
+    const impact={archiveCount:0,referenceCount:0,removedMemories:0,sealedMemories:0};
+    const denied=new Set(),remove=[];
+    const memories=db.prepare(`SELECT m.id,m.project,json_extract(m.source,'$.kind') kind,
+      json_extract(m.source,'$.seq') seq,s.r sealed FROM mem m LEFT JOIN mem_sealed_v1 s ON m.rowid=s.r
+      WHERE m.project IN (?,?) AND json_extract(m.source,'$.sessionId')=? ORDER BY m.id`);
+    // forget() denies the same position in both key spaces. A legacy unbounded
+    // source would arm a workspace-wide guard: never present it as a local clear.
+    if(panel)for(const m of memories.iterate(...scopes))if(m.project===project){
+      if(m.kind!=='host-user-quote'||!Number.isSafeInteger(m.seq)||m.seq<0)throw Error('Unbounded memory source');
+      denied.add(m.seq);remove.push(m.id);impact.removedMemories++;digest.update(JSON.stringify(['remove',m.id,m.seq]));
+    }
+    for(const m of memories.iterate(...scopes)){
+      if(panel&&m.project===project||m.sealed!==null||m.kind!=='host-user-quote')continue;
+      if(m.seq<=cut||denied.has(m.seq)){impact.sealedMemories++;digest.update(JSON.stringify(['seal',m.id]));}
+    }
+    const archives=db.prepare('SELECT project,id,userSeq FROM archive WHERE project IN (?,?) AND sid=? ORDER BY project,seq');
+    for(const row of archives.iterate(...scopes))if(row.userSeq<=cut||denied.has(row.userSeq)){
+      impact.archiveCount++;digest.update(JSON.stringify(row));
+    }
+    const refs=db.prepare('SELECT project,seq,userSeq,role,kind FROM import_reference_v1 WHERE project IN (?,?) AND sid=? ORDER BY project,seq');
+    let earliest=cut>=0?cut:Infinity;
+    for(const seq of denied)earliest=Math.min(earliest,seq);
+    for(const row of refs.iterate(...scopes)){
+      if(row.userSeq<=cut||row.seq<=cut||denied.has(row.userSeq)||denied.has(row.seq)||row.role==='assistant'&&row.userSeq>earliest){
+        impact.referenceCount++;digest.update(JSON.stringify(row));
+      }
+    }
+    return {cut,remove,impact:{...impact,preview:digest.digest('hex')}};
+  }
+  // A synchronous capability, not a Store: opening this path never installs or migrates tables.
+  static readHistoryFile(file,workspace,sid,globalIsolation,read){
+    string(workspace,'workspace',4096);string(sid,'session',512);
+    if(typeof globalIsolation!=='boolean'||typeof read!=='function')throw TypeError('Invalid history scope');
+    const identity=Store.#fileIdentity(file);
+    const db=new DatabaseSync(file,{readOnly:true});
+    let active=true;
+    try{
+      const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+      const before=version();
+      db.exec('BEGIN');
+      const selected=require('./session-isolation.cjs').selected(db,workspace,sid);
+      const isolated=globalIsolation||selected,privateScope=sessionProject(workspace,sid);
+      const project=isolated?privateScope:workspace;
+      // Global isolation may have deferred returning this session to the shared scope.
+      // Do not reconcile here or report an incomplete shared snapshot as authoritative.
+      if(!isolated&&db.prepare("SELECT 1 FROM sqlite_schema WHERE name='deferred_share_v1'").get()&&
+          db.prepare('SELECT 1 FROM deferred_share_v1 WHERE workspace=? AND sid=?').get(workspace,sid)){
+        throw Error('History routing pending');
+      }
+      const permitted=db.prepare('SELECT 1 FROM history_permit_v2 WHERE project=? AND sid=? AND seq=? AND digest=?');
+      const resolved=db.prepare('SELECT 1 FROM history_resolved WHERE project=? AND sid=? AND seq=? AND digest=?');
+      const cut=db.prepare('SELECT 1 FROM shared_source_cut_v1 WHERE workspace=? AND sid=? AND cut>=?');
+      const blocked=db.prepare(`SELECT 1 FROM history_denied WHERE project IN (?,?) AND sid=? AND seq=?
+        UNION ALL SELECT 1 FROM history_floor WHERE project IN (?,?) AND sid=? AND seq>=?
+        UNION ALL SELECT 1 FROM history_gap_v1 WHERE project IN (?,?) AND sid=? AND ? BETWEEN lo AND hi LIMIT 1`);
+      const policy=require('./auto-policy.cjs');
+      function valid(id,seq,raw){
+        if(!active)throw Error('History view expired');
+        return id===sid&&Number.isSafeInteger(seq)&&seq>=0&&typeof raw==='string'&&!!raw&&raw.isWellFormed();
+      }
+      const digest=raw=>createHash('sha256').update(raw).digest('hex');
+      const stop=db.prepare('SELECT 1 FROM history_stop_v1 WHERE workspace=? AND sid=? AND seq=?');
+      function historyStopped(id,seq){
+        if(!active)throw Error('History view expired');
+        return id!==sid||!Number.isSafeInteger(seq)||seq<0||!!stop.get(workspace,sid,seq);
+      }
+      const view=Object.freeze({isolated,
+        historyAllowed(id,seq,raw,messageId,time){
+          if(!valid(id,seq,raw)||historyStopped(id,seq)||policy.historyDirective(raw)!=='allow')return false;
+          const key=[workspace,privateScope,sid,seq];
+          return !!permitted.get(project,sid,seq,digest(raw))&&!blocked.get(...key,...key,...key)&&
+            (isolated||!cut.get(workspace,sid,seq))&&
+            (arguments.length===3||nativeHistoryMatch(db,project,id,seq,raw,messageId,time));
+        },
+        resolvedWithdrawal(id,seq,raw){
+          return valid(id,seq,raw)&&policy.previousWithdrawal(raw)&&!!resolved.get(project,sid,seq,digest(raw));
+        }
+      });
+      // Suppression only. Check a known ID and exact source; never return stored text.
+      let validFrom=null,validUntil=Infinity;
+      function curatedExact(id,seq,raw,offset,length){
+        if(!active)throw Error('History view expired');
+        if(typeof id!=='string'||!id||id.length>128||typeof raw!=='string'||raw.length>16000||
+           !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<1||length>160||
+           offset+length>raw.length||!view.historyAllowed(sid,seq,raw))return false;
+        const text=raw.slice(offset,offset+length);
+        if(!text.isWellFormed())return false;
+        const src=JSON.stringify(canonical({kind:'host-user-quote',sessionId:sid,seq,block:0,utf16Offset:offset,utf16Length:length}));
+        const hash=createHash('sha256').update(src).update('\0').update(text).digest('hex');
+        const now=Date.now();
+        const hit=db.prepare(`SELECT a.created,a.expires FROM mem m JOIN mem_meta a ON a.r=m.rowid JOIN mem_consent_v2 g ON g.r=m.rowid
+          WHERE m.project=? AND m.id=? AND m.dedup=? AND m.source=? AND m.raw=?
+            AND a.state='active' AND typeof(a.created)='integer' AND a.created BETWEEN 0 AND ?
+            AND typeof(a.expires)='integer' AND (a.expires=0 OR (a.expires>? AND a.expires<=9007199254740991))
+            AND NOT EXISTS(SELECT 1 FROM mem_search_only q WHERE q.id=m.id)
+            AND NOT EXISTS(SELECT 1 FROM mem_auto_hold h WHERE h.r=m.rowid)
+            AND NOT EXISTS(SELECT 1 FROM mem_disputed d WHERE d.prior=m.rowid OR d.revision=m.rowid)
+            AND ${unblockedSlot}`).get(project,id,hash,src,Buffer.from(text),now,now);
+        if(!hit)return false;
+        validFrom=Math.max(validFrom??0,hit.created);
+        if(hit.expires)validUntil=Math.min(validUntil,hit.expires);
+        return true;
+      }
+      const result=read(view,identity,curatedExact,historyStopped);
+      active=false;
+      if(typeof result?.then==='function')throw TypeError('History read must be synchronous');
+      // Check outside the snapshot: a WAL writer may have revoked any part of the evidence.
+      db.exec('COMMIT');
+      if(version()!==before||Store.#fileIdentity(file)!==identity)throw Error('History database changed');
+      // A clock change or natural expiry does not advance SQLite's data_version.
+      if(validFrom!==null){
+        const now=Date.now();
+        if(!(now>=validFrom&&now<validUntil))throw Error('Curated validity changed');
+      }
+      return result;
+    }finally{active=false;db.close();}
+  }
+  // Do not construct Store for owner previews: the constructor can migrate data.
+  static previewClearFile(file,workspace,sid,last,globalIsolation=false){
+    const db=new DatabaseSync(file,{readOnly:true});
+    try{
+      db.exec('BEGIN');
+      const isolated=last!==undefined&&(globalIsolation||require('./session-isolation.cjs').selected(db,workspace,sid));
+      return Store.#planClear(db,workspace,isolated?sessionProject(workspace,sid):workspace,sid,last).impact;
+    }finally{db.close();}
+  }
+  #clearPlan(sid,last){
+    if(!this.#validPosition(sid,0)||(this.#sid!==null&&sid!==this.#sid))throw Error('Invalid session');
+    return Store.#planClear(this.#db,this.#workspace,this.#project,sid,last);
+  }
+  previewArchiveClear(sid,last){
+    if(this.#insideTransaction)return this.#clearPlan(sid,last).impact;
+    this.#db.exec('BEGIN');
+    try{return this.#clearPlan(sid,last).impact;}finally{this.#db.exec('ROLLBACK');}
+  }
+  #commitClear(sid,last,preview){return this.#tx(()=>{
+    const {cut,remove,impact}=this.#clearPlan(sid,last);
+    // Owner surfaces require a digest; direct storage callers may still use the legacy API.
+    if(preview!==undefined&&preview!==impact.preview)throw Object.assign(Error('Clear scope changed; preview again'),{code:'STALE_CLEAR'});
+    for(const id of remove)if(!this.forget(id))throw Error('Memory changed');
+    if(cut>=0)for(const p of [this.#workspace,sessionProject(this.#workspace,sid)]){
+      this.#db.prepare('INSERT INTO history_floor VALUES(?,?,?) ON CONFLICT(project,sid) DO UPDATE SET seq=max(seq,excluded.seq)').run(p,sid,cut);
+      this.#db.prepare('DELETE FROM history_permit_v2 WHERE project=? AND sid=? AND seq<=?').run(p,sid,cut);
+      this.#archive.denyIn(p,sid,cut,true);
+    }
+    return last===undefined?{deleted:cut>=0,...impact}:{cleared:true,...impact};
+  });}
+  clearConsoleSession(sid,last,preview){
+    integer(last,-1,Number.MAX_SAFE_INTEGER);
+    return this.#commitClear(sid,last,preview);
+  }
   search(query, limit = 5) {
     string(query,'query',1024); integer(limit,1,20);
     const words = tokens(query).slice(0,48);
@@ -563,6 +867,71 @@ class Store {
     if(!rows.length)return [];
     return this.#automaticRows(rows.map(r=>r.rowid)).filter(r=>r.summary&&r.state==='active'&&(!r.expires||r.expires>Date.now())).map(r=>r.id);
   }
+  // Experimental local-only admission. There is no runtime configuration for
+  // this path; callers still have to verify native sources before ranking.
+  semanticHybridPool(query,limit=64) {
+    string(query,'query',256); integer(limit,2,64);
+    const recent=this.semanticPool(limit), reserve=Math.ceil(limit/2);
+    const words=tokens(query).slice(0,48);
+    if(!words.length)return recent;
+    const prefix=recent.slice(0,reserve), skip=new Set(prefix);
+    const scope=this.#scope(), cap=96, scores=new Map();
+    const postings=this.#db.prepare('SELECT rowid FROM mem_idx WHERE mem_idx MATCH ? ORDER BY rowid DESC LIMIT ?');
+    for(const word of words){
+      const found=postings.all(`scope:"${scope}" AND {summary keywords body}:"${word}"`,cap+1);
+      const weight=1/Math.sqrt(Math.max(1,found.length));
+      for(const {rowid} of found.slice(0,cap))scores.set(rowid,(scores.get(rowid)||0)+weight);
+    }
+    const order=[...scores.keys()].sort((a,b)=>scores.get(b)-scores.get(a)||b-a);
+    const admitted=this.#db.prepare(`SELECT m.rowid FROM mem m JOIN mem_consent_v2 g ON g.r=m.rowid JOIN history_permit_v2 h ON h.project=m.project AND h.sid=json_extract(m.source,'$.sessionId') AND h.seq=json_extract(m.source,'$.seq') WHERE m.project=? AND m.rowid=? AND json_extract(m.source,'$.kind')='host-user-quote' AND NOT EXISTS(SELECT 1 FROM mem_search_only q WHERE q.id=m.id)`);
+    const out=[...prefix], now=Date.now(), quota=limit-reserve;
+    // Bound verification work even when unqualified postings dominate; report
+    // this cutoff in benchmarking rather than treating a miss as absence.
+    for(let offset=0;offset<Math.min(order.length,256)&&out.length<prefix.length+quota;offset+=32){
+      const rows=order.slice(offset,offset+32).filter(rowid=>admitted.get(this.#project,rowid));
+      if(!rows.length)continue;
+      const hits=new Map(this.#automaticRows(rows).map(r=>[r.rowid,r]));
+      for(const rowid of rows){
+        const r=hits.get(rowid);
+        if(!r?.summary||r.state!=='active'||(r.expires&&r.expires<=now)||skip.has(r.id))continue;
+        skip.add(r.id);out.push(r.id);
+        if(out.length>=prefix.length+quota)break;
+      }
+    }
+    // Preserve old behavior when lexical coverage is weak or no rows qualify.
+    for(const id of recent){
+      if(out.length>=limit)break;
+      if(!skip.has(id)){skip.add(id);out.push(id);}
+    }
+    return out;
+  }
+  // Check the same connection through the final evidence and consent read.
+  preferenceGuard() {
+    const version=this.#db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
+    const start=version.get();
+    return ()=>{
+      if(this.#projectionIdentity){
+        try{if(this.everydayIdentity()!==this.#projectionIdentity)return false;}
+        catch{return false;}
+      }
+      const end=version.get();
+      return start.local===end.local&&start.external===end.external;
+    };
+  }
+  // The first page is not a uniqueness proof. Count same-position siblings
+  // before applying summary holds, expiry or other eligibility checks.
+  preferenceAt(concept,sid,seq) {
+    if(!this.#validPosition(sid,seq)||this.#sid!==null&&this.#sid!==sid)return [];
+    const rows=this.#db.prepare(`SELECT m.id,CASE WHEN NOT EXISTS(SELECT 1 FROM mem_auto_hold h WHERE h.r=m.rowid)
+      AND NOT EXISTS(SELECT 1 FROM mem_disputed d WHERE d.prior=m.rowid OR d.revision=m.rowid)
+      AND ${unblockedSlot} AND m.summary=substr(CAST(substr(m.raw,1,960) AS TEXT),1,length(m.summary))
+      THEN m.summary END summary,a.type,a.expires,a.state
+      FROM mem_topic t JOIN mem_visible_v2 m ON t.r=m.rowid JOIN mem_meta a ON a.r=t.r
+      WHERE t.project=? AND t.topic=? AND m.project=? AND a.state='active'
+        AND json_extract(m.source,'$.sessionId')=? AND json_extract(m.source,'$.seq')=? LIMIT 2`)
+      .all(this.#project,concept,this.#project,sid,seq);
+    return rows.length===1?this.#overflowSafe(rows):[];
+  }
   conceptCandidates(concepts,limit=12) {
     const results=new Map(); integer(limit,1,20);
     for(const c of tags(concepts).slice(0,4))for(const h of this.#db.prepare(`SELECT m.id,CASE WHEN NOT EXISTS(SELECT 1 FROM mem_auto_hold h WHERE h.r=m.rowid) AND NOT EXISTS(SELECT 1 FROM mem_disputed d WHERE d.prior=m.rowid) AND ${unblockedSlot} AND m.summary=substr(CAST(substr(m.raw,1,960) AS TEXT),1,length(m.summary)) THEN m.summary END summary,a.type,a.expires,a.state FROM mem_topic t JOIN mem_visible_v2 m ON t.r=m.rowid JOIN mem_meta a ON a.r=t.r WHERE t.project=? AND t.topic=? AND m.project=? ORDER BY t.r DESC LIMIT ?`).all(this.#project,c,this.#project,limit)) results.set(h.id,{...h});
@@ -592,16 +961,10 @@ class Store {
     });
   }
   maintainCapture(limit=8){return this.#tx(()=>require('./capture-maintenance.cjs').run(this.#db,this.#project,limit));}
-  purgeArchiveSession(sid){return this.#tx(()=>{
-    if(!this.#validPosition(sid,0)||(this.#sid!==null&&sid!==this.#sid))throw Error('Invalid session');
-    const privateScope=sessionProject(this.#workspace,sid);const r=this.#db.prepare('SELECT max(seq) seq FROM (SELECT project,sid,seq FROM archive UNION ALL SELECT project,sid,seq FROM import_reference_v1) WHERE project IN (?,?) AND sid=?').get(this.#workspace,privateScope,sid);
-    if(r.seq===null)return false;
-    for(const p of [this.#workspace,privateScope]){
-      this.#db.prepare('INSERT INTO history_floor VALUES(?,?,?) ON CONFLICT(project,sid) DO UPDATE SET seq=max(seq,excluded.seq)').run(p,sid,r.seq);
-      this.#db.prepare('DELETE FROM history_permit_v2 WHERE project=? AND sid=? AND seq<=?').run(p,sid,r.seq);
-      this.#archive.denyIn(p,sid,r.seq,true);
-    }return true;
-  });}
+  purgeArchiveSession(sid,preview){
+    const result=this.#commitClear(sid,undefined,preview);
+    return preview===undefined?result.deleted:result;
+  }
   resumeArchiveReplies(){return this.#tx(()=>this.#archive.resume());}
   archiveStatus(){return this.#archive.status();}
   setArchiveEnabled(on){return this.#tx(()=>this.#archive.set(on));}
@@ -617,7 +980,148 @@ class Store {
   archiveReferences(q){if(this.#sid!==null&&q?.sid!==this.#sid)throw Error('Scope');return this.#archive.references(q);}
   archiveList(q){return this.#archive.list(q);}
   archiveContextPool(exclude){return this.#archive.contextPool(exclude);}
+  // Internal only: an effect is licensed by the current, owned archive append.
+  // Epoch and domain are rechecked in the same transaction as the write.
+  everydayReminder(frame,run){return this.#everyday(frame,run,false);}
+  // A native-only command licenses a cancellation, never an archive permit.
+  // The host proves the exact live append; the store exposes no other mutation.
+  everydayUnarchivedCancellation({sid,seq,at,raw,epoch,zone},run){return this.#tx(()=>{
+    const st=this.archiveStatus();
+    if(!this.#validPosition(sid,seq)||!Number.isSafeInteger(at)||!st.enabled||st.epoch!==epoch||at<=st.since||sid!==this.#actor)return;
+    const policy=require('./auto-policy.cjs');
+    const intent=require('./everyday-rules.cjs').unarchivedCancellation(raw);
+    if(!intent||policy.historyDirective(raw,'archive')!=='deny')return;
+    const p=this.#workspace;
+    if(this.#sid!==null?sid!==this.#sid:this.sessionSelected(sid))return;
+    if(this.#db.prepare('SELECT 1 FROM shared_source_cut_v1 WHERE workspace=? AND sid=? AND cut>=? UNION ALL SELECT 1 FROM history_gap_v1 WHERE project=? AND sid=? AND ? BETWEEN lo AND hi UNION ALL SELECT 1 FROM history_floor WHERE project=? AND sid=? AND seq>=? LIMIT 1').get(p,sid,seq,p,sid,seq,p,sid,seq))return;
+    if(!this.#db.prepare('SELECT 1 FROM history_denied WHERE project=? AND sid=? AND seq=?').get(p,sid,seq))return;
+    const {resolveLocalDate,resolveWeekdayDate}=require('./everyday-reminder.cjs');
+    const today=resolveLocalDate(at,zone),date=resolveWeekdayDate(at,zone,intent.cancelWeekday,0);
+    if(!today||!date||date<today)return;
+    const store=new (require('./everyday-store.cjs').EverydayStore)(this.#db,this.#project);
+    const options=store.pending(date,zone,2).map(row=>{
+      const a=this.archiveModelSource(row.source);
+      return {row,proof:a?.role==='user'&&a.ts<at&&!this.#behindFloor(a.sid,a.seq)?a:null};
+    });
+    if(options.length!==1||!options[0].proof)return;
+    return run({options,cancel:()=>store.cancel(options[0].row.source,'business-cancel:v1')});
+  });}
+  everydayAttendance(frame,run){return this.#everyday(frame,run,true);}
+  #everyday({sid,seq,at,raw,epoch},run,attendance){return this.#tx(()=>{
+    const st=this.archiveStatus();
+    if(!st.enabled||st.epoch!==epoch||at<=st.since||sid!==this.#actor||this.#behindFloor(sid,seq))return undefined;
+    const row=this.#db.prepare("SELECT id FROM archive WHERE project=? AND sid=? AND seq=? AND userSeq=seq AND role='user' AND ts=? AND text=?").get(this.#project,sid,seq,at,raw);
+    if(!row||require('./auto-policy.cjs').historyDirective(raw,'archive')!=='allow')return undefined;
+    const get=id=>{const a=this.archiveModelSource(id);return a?.role==='user'&&!this.#behindFloor(a.sid,a.seq)?a:null;};
+    const Adapter=attendance?require('./everyday-attendance-store.cjs').AttendanceStore:require('./everyday-store.cjs').EverydayStore;
+    const store=new Adapter(this.#db,this.#project);
+    const pending=new (require('./everyday-clarification-store.cjs').ClarificationStore)(this.#db,this.#project,attendance?'attendance':'reminder');
+    return run({store,source:row.id,get,pending});
+  });}
   
+  // Permits cover unindexed denials, too. A digest authenticates an append,
+  // not its meaning. Never project from a partial window or from summaries.
+  // Full-scan reference for the synthetic harness only. Never page a filtered
+  // set of grants: a stale grant can hide the only counterexample. Separate
+  // count and terminal checks also reject a short or skipped cursor traversal.
+  *#projectionPages(sql,alias,params,stable){
+    const expected=this.#db.prepare(`SELECT count(*) AS n FROM (${sql})`).get(...params).n;
+    const keys=`${alias}.sid,${alias}.seq`;
+    const first=this.#db.prepare(`${sql} ORDER BY ${keys} LIMIT 128`);
+    const next=this.#db.prepare(`${sql} AND (${keys})>(?,?) ORDER BY ${keys} LIMIT 128`);
+    let cursor,seen=0;
+    for(;;){
+      if(!stable())break;
+      const page=cursor?next.all(...params,cursor.sid,cursor.seq):first.all(...params);
+      seen+=page.length;
+      if(!stable()||page.length>128||seen>expected)break;
+      // SQLite BINARY orders UTF-8 bytes, not JS UTF-16 code units.
+      for(const row of page){
+        if(!row||!this.#validPosition(row.sid,row.seq)||cursor&&
+           (cursor.sid===row.sid?cursor.seq>=row.seq:Buffer.compare(Buffer.from(cursor.sid),Buffer.from(row.sid))>=0)){
+          yield null;return;
+        }
+        cursor=row;
+        yield row;
+      }
+      if(page.length<128){
+        if(seen===expected&&stable())return;
+        break;
+      }
+    }
+    yield null; // for..of ignores the generator's terminal return value.
+  }
+  preferenceProjection(topic,now,resolve){
+    const unknown={state:'unknown'};
+    // Detect a write through this connection (including resolver re-entry)
+    // or a commit by a second connection while collecting the evidence.
+    const stable=this.preferenceGuard();
+    const paged=!!this.#projectionIdentity;
+    const permitSql=`SELECT h.sid,h.seq,h.digest,a.id FROM history_permit_v2 h
+      LEFT JOIN archive a ON a.project=h.project AND a.sid=h.sid AND a.seq=h.seq
+      WHERE h.project=?`;
+    const permits=paged?this.#projectionPages(permitSql,'h',[this.#project],stable):
+      this.#db.prepare(permitSql+' ORDER BY h.sid,h.seq LIMIT 513').all(this.#project);
+    if(!paged&&permits.length>512)return unknown;
+    // Never read an unpermitted archive body. An archive-only event is
+    // ignorable only with proof it was not a source (e.g. another speaker).
+    // Older stores can still prove this from an exact live native append.
+    const exclusion=this.#db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archive_non_source_v1'").get()?
+      this.#db.prepare('SELECT 1 FROM archive_non_source_v1 WHERE id=? AND digest=?'):null;
+    const extraSql=`SELECT a.id,a.sid,a.seq,a.digest,a.ts FROM archive a WHERE a.project=? AND a.role='user'
+      AND NOT EXISTS(SELECT 1 FROM history_stop_v1 s WHERE s.workspace=? AND s.sid=a.sid AND s.seq=a.userSeq)
+      AND NOT EXISTS(SELECT 1 FROM history_permit_v2 h WHERE h.project=a.project
+         AND h.sid=a.sid AND h.seq=a.seq)`;
+    const extra=paged?this.#projectionPages(extraSql,'a',[this.#project,this.#workspace],stable):
+      this.#db.prepare(extraSql+' LIMIT ?').all(this.#project,this.#workspace,513-permits.length);
+    if(!paged&&extra.length+permits.length>512)return unknown;
+    const rows=[],enabled=this.archiveStatus().enabled;
+    let remaining=512*1024;
+    for(const entry of extra){
+      if(!entry)return unknown;
+      const {id,sid,seq,digest,ts}=entry;
+      if(!enabled||!this.#validPosition(sid,seq)||this.#behindFloor(sid,seq))return unknown;
+      if(paged){
+        if(!exclusion?.get(id,digest))return unknown;
+        continue; // Never fetch unpermitted text for the paged reference.
+      }
+      const native=resolve?.(sid,seq);
+      if(native==null&&exclusion?.get(id,digest))continue;
+      if(typeof native?.text!=='string'||(remaining-=native.text.length)<0||native.time!==ts||
+          createHash('sha256').update(native.text).digest('hex')!==digest||
+          require('./auto-policy.cjs').historyDirective(native.text)!=='deny')return unknown;
+    }
+    // A stale grant may hide a denial. Abort the entire projection rather than
+    // filtering the row out, and check both scopes before resolving any text.
+    const permitted=this.#db.prepare(`SELECT 1 FROM history_permit_v2 p WHERE p.project=$project AND p.sid=$sid
+      AND p.seq=$seq AND p.digest=$digest AND ${this.#historyPermitFilter(paged,paged)}`);
+    let previous;
+    for(const entry of permits){
+      if(!entry)return unknown;
+      const {sid,seq,digest,id}=entry;
+      if(!this.#validPosition(sid,seq)||this.#sid!==null&&sid!==this.#sid||
+         !permitted.get({...this.#historyParams(sid),$seq:seq,$digest:digest}))return unknown;
+      const native=resolve?.(sid,seq);
+      if(native===false)return unknown; // loaded, but invalid: do not fall back
+      if(paged&&native!==null&&(!native||!Object.hasOwn(native,'messageId')))return unknown;
+      // The registered host supplies an envelope, not merely matching text.
+      // Do not consult the archive to repair a failed live identity check.
+      if(native&&Object.hasOwn(native,'messageId')&&!this.matchesNativeHistory(sid,seq,native.text,native.messageId,native.time))return unknown;
+      const saved=id&&enabled?this.archiveModelSource(id):null;
+      if(id&&enabled&&(!saved||saved.role!=='user'||saved.userSeq!==seq||saved.digest!==digest||
+          (native&&(saved.text!==native.text||saved.ts!==native.time))))return unknown;
+      const text=native?.text??saved?.text,time=native?.time??saved?.ts;
+      if(typeof text!=='string'||(remaining-=text.length)<0||!this.historyAllowed(sid,seq,text)||
+          !Number.isSafeInteger(time)||time<0||time>now)return unknown;
+      if(previous?.sid===sid&&previous.time>time)return unknown;
+      previous={sid,time};
+      if(text.includes(topic))rows.push({sid,seq,text,time});
+    }
+    if(!stable())return unknown;
+    const result=require('./preference-projection.cjs').project(topic,rows,now);
+    // Reject changes during computation; not an atomic handoff to the caller.
+    return paged&&!stable()?unknown:result;
+  }
   archiveSource(id){return this.#archive.source(id);}
   archiveModelSource(id){return this.#archive.source(id,true);}
   archiveModelHeld(id){return this.#archive.held(id);}

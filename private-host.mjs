@@ -30,7 +30,9 @@ export function registerPrivateMemory(ctx,save=vault.savePrivateMemory,platform=
   }catch{pending.delete(s);claims.delete(s);}
  });
  ctx.on('agent/pre-step',async(p,next)=>{
-  const d=await next(),s=loadedSession(ctx,p.agent.id),c=claims.get(s);
+  const d=await next();
+  if(ctx.isActive?.()===false)return d;
+  const s=loadedSession(ctx,p.agent.id),c=claims.get(s);
   if(!s||!c||c.turn!==p.turn||c.agent!==p.agent||c.multi||c.used)return d;
   if(d.kind!=='enter'||p.messages.length!==1||d.messages.filter(m=>m.source?.kind==='user').length!==1||![p.messages[0],d.messages.find(m=>m.source?.kind==='user')].every(m=>m?.id===c.id&&user(m)===c.raw&&typeof c.raw==='string')){if(p.messages.length)pending.delete(s);return d;}
   try{

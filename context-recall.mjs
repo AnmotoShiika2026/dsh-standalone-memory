@@ -40,7 +40,9 @@ export function registerContextRecall(ctx,useDB,isolated){
   claims.set(s,{agent,turn,multi,id:message.id,raw:user(message)});
  });
  ctx.on('agent/pre-step',async(p,next)=>{
-  const decision=await next(),s=loadedSession(ctx,p.agent.id);
+  const decision=await next();
+  if(ctx.isActive?.()===false)return decision;
+  const s=loadedSession(ctx,p.agent.id);
   if(!eligible(s))return decision;
   const c=claims.get(s),admitted=decision.kind==='enter'?decision.messages.filter(m=>m.source?.kind==='user'):[];
   if(decision.kind==='enter'&&!p.messages.length&&!admitted.length)return decision;

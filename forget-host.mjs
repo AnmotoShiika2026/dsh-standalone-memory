@@ -28,4 +28,6 @@ ctx.tools.register({name:'stm_forget',description:'On a current explicit request
 // Read gates consume only the authenticated, still-current human envelope.
 return exec=>{try{const s=loadedSession(ctx,exec?.agent?.id),f=frames.get(s);if(!f||typeof f.raw!=='string'||!live(s,f)||f.agent!==exec.agent||f.multi||f.seq===undefined||!matches(s,f,f.seq)||exec.signal?.aborted)return false;return !policyReadDenied(f.raw);}catch{return false;}};
 }
-export function policyReadDenied(raw){const t=raw.normalize('NFKC').replace(/[\s\u200B-\u200D\uFEFF]/gu,'');return /(?:不(?:要|用|许|必)?|别|禁止|无需)(?:再|去)?(?:参考|参照|查(?:询|阅|看|找)?|搜(?:索)?|检索|调取|翻(?:阅)?|读取|使用|用到|依据|结合|考虑|调用|动用)(?:我|本人|个人|以往|以前|过去|历史|之前|任何|记忆|记录|旧|聊天|本工作区|工作区)/u.test(t);}
+export function policyReadDenied(raw){const t=raw.normalize('NFKC').replace(/[\s\u200B-\u200D\uFEFF]/gu,'');
+ if(/(?:请勿|切勿|严禁|禁止|不允许|不准|不得|不可|不许|不要|不用|不必|无需|别|勿|停止|暂停)(?:再|继续|去|帮我|给我|替我|擅自|主动|自动|往回){0,4}(?:查|回查|翻|搜|检索|调取|读取|回顾|回忆|查看|访问)/u.test(t))return true;
+ return /(?:不(?:要|用|许|必)?|别|禁止|无需)(?:再|去)?(?:参考|参照|查(?:询|阅|看|找)?|搜(?:索)?|检索|调取|翻(?:阅)?|读取|使用|用到|依据|结合|考虑|调用|动用)(?:我|本人|个人|以往|以前|过去|历史|之前|任何|记忆|记录|旧|聊天|本工作区|工作区)/u.test(t);}

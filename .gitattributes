@@ -1,0 +1,6 @@
+# The bundled model verifies all four files by byte length and SHA-256.
+semantic-assets/* -text
+
+# The public replay fixtures are pinned by SHA-256 over their LF bytes.
+tests/daily-multiturn-dev.json text eol=lf
+tests/daily-multiturn-boundaries-dev.json text eol=lf

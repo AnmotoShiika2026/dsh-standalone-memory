@@ -13,6 +13,7 @@ const eligible=(t,role)=>typeof t==='string'&&!t.includes('\0')&&historyDirectiv
 const privacy=require('./private-policy.cjs');
 const importable=t=>typeof t==='string'&&t.length>0&&t.length<=65536&&!t.includes('\0')&&t.isWellFormed()&&!privacy.hasPrivateData(t)&&!privacy.privateDecision(t);
 const visible=`NOT EXISTS(SELECT 1 FROM history_denied h WHERE h.project=a.project AND h.sid=a.sid AND h.seq=a.userSeq) AND NOT EXISTS(SELECT 1 FROM history_floor f WHERE f.project=a.project AND f.sid=a.sid AND f.seq>=a.userSeq)`;
+const usable='NOT EXISTS(SELECT 1 FROM history_stop_v1 s WHERE s.workspace=? AND s.sid=a.sid AND s.seq=a.userSeq)';
 class ArchiveStore {
   constructor(db,project,workspace=project){this.db=db;this.p=project;this.workspace=workspace;db.function('stm_archive_eligible',{deterministic:true},(t,role)=>Number(eligible(t,role)));
     db.exec(`CREATE TABLE IF NOT EXISTS archive_setting(project TEXT PRIMARY KEY,enabled INTEGER NOT NULL,since INTEGER NOT NULL,epoch TEXT NOT NULL);
@@ -23,6 +24,8 @@ class ArchiveStore {
       CREATE TABLE IF NOT EXISTS import_reference_cut_v1(workspace TEXT NOT NULL,sid TEXT NOT NULL,cut INTEGER NOT NULL,PRIMARY KEY(workspace,sid)) WITHOUT ROWID;
       CREATE TRIGGER IF NOT EXISTS import_reference_isolate_v1 AFTER INSERT ON isolated_session_v1 BEGIN DELETE FROM import_reference_v1 WHERE project=NEW.workspace AND sid=NEW.sid; END;
       CREATE TABLE IF NOT EXISTS archive_model_hold(id TEXT PRIMARY KEY) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS archive_non_source_v1(id TEXT PRIMARY KEY,digest TEXT NOT NULL) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS archive_non_source_clean AFTER DELETE ON archive BEGIN DELETE FROM archive_non_source_v1 WHERE id=OLD.id; END;
       CREATE TRIGGER IF NOT EXISTS archive_model_hold_clean AFTER DELETE ON archive BEGIN DELETE FROM archive_model_hold WHERE id=OLD.id; END;
       CREATE INDEX IF NOT EXISTS archive_day ON archive(project,day,ts,id);
       CREATE INDEX IF NOT EXISTS archive_role_day ON archive(project,role,day,ts,id);
@@ -68,6 +71,11 @@ class ArchiveStore {
     // Bind the one-turn grace to a position, never a count of callbacks. Replays cannot spend it.
     this.db.prepare('UPDATE archive_reply_fence SET following=? WHERE project=? AND sid=? AND following IS NULL AND cut<?').run(u.seq,this.workspace,sid,u.seq);
     const n=insert(u,'user'),user=n?'written':prior?'duplicate':'unverified';
+    // Remember a source exclusion, never a grant. No backfill on replay:
+    // a missing permit for an old event may represent lost evidence.
+    if(n&&historyDirective(u.text)==='deny')this.db.prepare(
+      "INSERT INTO archive_non_source_v1 SELECT id,digest FROM archive WHERE project=? AND sid=? AND seq=? AND role='user'"
+    ).run(this.p,sid,u.seq);
     if(!a||!pos(a.seq)||a.seq<=u.seq||!pos(a.ts)||a.ts<u.ts||a.ts>Date.now())return result(n,user);
     if(!admit(a.text,'assistant'))return result(n,user,'policy');
     if(st.assistantGuarded||this.db.prepare('SELECT 1 FROM archive_reply_fence WHERE project=? AND sid=? AND (following IS NULL OR following>=?)').get(this.workspace,sid,u.seq))return result(n,user,'policy'); // A backward clock or delayed finalize is not a lineage proof.
@@ -102,10 +110,10 @@ class ArchiveStore {
   contextPool(exclude){
     if(!validSid(exclude?.sid)||!pos(exclude.seq))return [];
     // Bound the archive read independently of the number of matches. No new text index.
-    return this.db.prepare(`SELECT a.id, a.sid, a.seq, CASE WHEN length(a.text)<=120 THEN a.text ELSE NULL END AS text FROM (SELECT * FROM archive WHERE project=? AND role='user' AND NOT (sid=? AND seq=?) ORDER BY day DESC,ts DESC,id DESC LIMIT 128) a WHERE ${visible} ORDER BY a.day DESC,a.ts DESC,a.id DESC`).all(this.p,exclude.sid,exclude.seq);
+    return this.db.prepare(`SELECT a.id, a.sid, a.seq, CASE WHEN length(a.text)<=120 THEN a.text ELSE NULL END AS text FROM (SELECT * FROM archive WHERE project=? AND role='user' AND NOT (sid=? AND seq=?) ORDER BY day DESC,ts DESC,id DESC LIMIT 128) a WHERE ${visible} AND ${usable} ORDER BY a.day DESC,a.ts DESC,a.id DESC`).all(this.p,exclude.sid,exclude.seq,this.workspace);
   }
   held(id){return !!this.db.prepare('SELECT 1 FROM archive_model_hold h JOIN archive a USING(id) WHERE a.project=? AND h.id=?').get(this.p,id);}
   source(id,model=false){if(typeof id!=='string'||!/^arc-[a-f0-9-]{36}$/.test(id))return null;
-    return this.db.prepare(`SELECT id,sid,seq,userSeq,role,ts,day,text,digest FROM archive a WHERE project=? AND id=? AND ${model?'NOT EXISTS(SELECT 1 FROM archive_model_hold h WHERE h.id=a.id) AND ':''}${visible}`).get(this.p,id)??null;}
+    return this.db.prepare(`SELECT id,sid,seq,userSeq,role,ts,day,text,digest FROM archive a WHERE project=? AND id=? AND ${model?usable+' AND NOT EXISTS(SELECT 1 FROM archive_model_hold h WHERE h.id=a.id) AND ':''}${visible}`).get(this.p,id,...(model?[this.workspace]:[]))??null;}
 }
 module.exports={ArchiveStore,visible};

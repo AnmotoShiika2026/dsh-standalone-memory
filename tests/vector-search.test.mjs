@@ -41,6 +41,21 @@ test('host checks current scope and permits, including after a mid-call withdraw
  const h=harness(cloud,()=>{permitted=false;return Response.json({data:[0,1].map(index=>({index,embedding:[1,1]}))});});const go=()=>rankVerified(h.rank,query,[row],{db,s:{id:'s'},live:()=>true,signal:AbortSignal.timeout(5000)});
  isolated=true;assert.equal((await go()).ok,false);isolated=false;permitted=false;assert.equal((await go()).ok,false);assert.equal(h.calls.length,0);permitted=true;assert.equal((await go()).ok,false);assert.equal(h.calls.length,1);
 });
+test('experimental hybrid rank is pinned local and rechecks permits after ranking',async()=>{
+ let permitted=true,checks=0;
+ const source={kind:'host-user-quote',sessionId:'s',seq:1};
+ const row={id:'older',source,text:'telescope calibration',raw:'telescope calibration'};
+ const db={isolated:false,sessionSelected:()=>false,semanticPool:()=>[],semanticHybridPool:q=>{assert.equal(q,'telescope calibration');return [row.id];},automaticEvidenceRow:()=>[{summary:row.text,state:'active'}],read:()=>({...row,state:'active',nextOffset:null}),historyAllowed:()=>{checks++;return permitted;}};
+ const forbidden=()=>assert.fail('expanded candidate reached the configured ranker');
+ const run=()=>rankVerified(forbidden,row.text,[row],{db,s:{id:'s'},live:()=>true,experimentalLocalHybrid:true});
+ const verified=await run();
+ assert.equal(verified.ok,true);
+ assert.equal(verified.candidates[0]?.id,row.id);
+ assert.equal(checks,2);
+ const pending=run();permitted=false;
+ assert.deepEqual(await pending,{ok:false,code:'no_verified_candidates'});
+});
+
 test('no permission, no rows, no consent, invalid/over-budget input: never fetch or fall back',async()=>{
  for(const [cfg,q,input,options] of [[cloud,query,rows,{}],[cloud,query,rows,{...opts,authorized:()=>false}],[cloud,query,rows,{...opts,canSend:()=>false}],[cloud,query,[],opts],[{...cloud,cloudConsent:false},query,rows,opts],[{...local,baseUrl:'http://example.invalid'},query,rows,opts],[cloud,'不要联网 '+query,rows,opts],[cloud,query,Array.from({length:65},(_,id)=>({id,text:'x'})),opts]]){
  const h=harness(cfg);assert.equal((await h.rank(q,input,options)).ok,false);assert.equal(h.calls.length,0);assert.equal(h.fallback(),0);}

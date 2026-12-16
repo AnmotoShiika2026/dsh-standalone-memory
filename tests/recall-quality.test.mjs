@@ -46,5 +46,31 @@ test('synthetic recall gold: top hit and quote attribution; zero private/withdra
     assert.equal(db.read(ids[index]),null);
     assert.equal(db.historyAllowed(sid,seq,text),false);
     assert.ok(!db.semanticPool().includes(ids[index]));
+    assert.ok(!db.semanticHybridPool(query).includes(ids[index]));
   },project);
+});
+
+test('hybrid pool recovers an old permitted quote, deduplicates and preserves fallback',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'stm-hybrid-gold-'));
+  const db=new core.Store(path.join(dir,'hybrid.sqlite'),dir);
+  t.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
+  function save(sessionId,seq,text){
+    assert.equal(db.observeHistory(sessionId,seq,text),true);
+    return db.save({text,source:{kind:'host-user-quote',sessionId,seq,block:0,utf16Offset:0,utf16Length:text.length}},text).id;
+  }
+  const old=save('old',0,'我用铜尺校准星图。');
+  const denied=save('denied',0,'我用绿色铜尺校准星图。');
+  assert.equal(db.withdrawPreceding('denied',1,'撤回上一条',{seq:0,raw:'我用绿色铜尺校准星图。'}),true);
+  const manual=db.save({text:'铜尺 校准 星图 search-only note'}).id;
+  for(let i=0;i<80;i++)save('recent',i,`合成填充条目 ${i}`);
+  const recent=db.semanticPool(), match=db.semanticHybridPool('铜尺 校准 星图');
+  assert.equal(recent.length,64);
+  assert.ok(!recent.includes(old));
+  assert.equal(match.length,64);
+  assert.equal(new Set(match).size,64);
+  assert.deepEqual(match.slice(0,32),recent.slice(0,32));
+  assert.ok(match.includes(old));
+  assert.ok(!match.includes(denied));
+  assert.ok(!match.includes(manual));
+  assert.deepEqual(db.semanticHybridPool('unmatched'),recent);
 });
