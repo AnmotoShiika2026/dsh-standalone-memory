@@ -4,6 +4,8 @@
 
 遇到旧会话导入失败或显示「无新增」？见[导入结果与兼容边界](docs/import-compatibility.md)。
 
+开发与维护请看[模块开发指南](docs/modular-architecture.md)，内含模块分工、扩展步骤和可运行的替换与回退示例。
+
 ## 让 AI 帮你安装（Windows）
 
 复制给能运行本机命令的 AI：
