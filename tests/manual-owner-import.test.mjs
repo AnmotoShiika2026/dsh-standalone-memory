@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
-import core from '../core.cjs';import {nativeDirectory,hash} from '../profile-directory.mjs';import {createConsole} from '../console-host.mjs';import {importSelected} from '../import-host.mjs';
+import core from '../core.cjs';import {nativeDirectory,hash} from '../modules/console/profile-directory.mjs';import {createConsole} from '../modules/console/console-host.mjs';import {importSelected} from '../modules/imports/import-host.mjs';
 function setup(t,text='这是一条合成旧消息。'){
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'manual-import-')),cwd=fs.realpathSync.native(tmp),owner='synthetic',id='old',workspaceId=hash([owner,cwd]);const db=new core.Store(path.join(cwd,'test.sqlite'),cwd,{actorId:id});t.after(()=>{db.close();fs.rmSync(tmp,{recursive:true,force:true});});
  const h={id,cwd,createdAt:1},snap={header:h,revision:'r1',formatStatus:'current'},snaps=[snap],live=new Map();let opens=0,since=0;

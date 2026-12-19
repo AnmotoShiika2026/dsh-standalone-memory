@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, execSync, spawnSync} from 'node:child_process';
-import {mkdtempSync, readdirSync, renameSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const components = [
-  'everyday-clarification.mjs', 'everyday-clarification-store.cjs',
-  'everyday-advisory.mjs', 'everyday-commitment.cjs',
+  'modules/everyday/everyday-clarification.mjs', 'modules/everyday/everyday-clarification-store.cjs',
+  'modules/everyday/everyday-advisory.mjs', 'modules/everyday/everyday-commitment.cjs',
 ];
 
 // Executed from the unpacked package, in a fresh Node process for every variant.
@@ -21,6 +21,7 @@ async function probe() {
   const {pathToFileURL} = await import('node:url');
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.equal(pkg.name, 'dsh-standalone-memory');
+  assert.ok(pkg.files.includes('diagnose.mjs'));
   assert.equal(pkg.exports['.'], pkg.main);
   assert.equal(import.meta.resolve(pkg.name), pathToFileURL(path.resolve(pkg.main)).href);
   const plugin = await import(pkg.name);
@@ -46,7 +47,8 @@ async function probe() {
       assert.ok(statSync(target).isFile(), ref);
     }
     if (name === 'client.js') continue; // Already registered above.
-    if (name === 'inventory-local.mjs') {
+    if (name === 'diagnose.mjs') continue; // Run once below in its own process.
+    if (name === 'modules/storage/inventory-local.mjs') {
       // This CLI executes at import time and rejects missing snapshot arguments.
       const {spawnSync} = await import('node:child_process');
       const cli = spawnSync(process.execPath, [name], {encoding: 'utf8', timeout: 10000});
@@ -75,6 +77,7 @@ test('A01: offline npm pack contains loadable runtime closure', async t => {
   assert.equal(archives.length, 1);
   execFileSync('tar', ['-xzf', archives[0]], {cwd: tmp});
   const cwd = path.join(tmp, 'package');
+  assert.equal(readdirSync(cwd).includes('tools'), false, 'offline maintenance must not ship');
   const run = () => {
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', 'await (' + probe + ')()'], {
       cwd, encoding: 'utf8', timeout: 30000,
@@ -90,16 +93,43 @@ test('A01: offline npm pack contains loadable runtime closure', async t => {
   t.diagnostic(intact.stdout.trim());
   for (const name of components) {
     await t.test('reject missing ' + name, () => {
-      const target = path.join(cwd, name), held = path.join(tmp, name);
+      const target = path.join(cwd, name), held = path.join(tmp, path.basename(name));
       renameSync(target, held);
       try {
         const broken = run();
         assert.equal(broken.status, 1, broken.stderr);
         assert.match(broken.stderr, /MODULE_NOT_FOUND|ENOENT/u);
-        assert.ok(broken.stderr.includes(name), broken.stderr);
+        const message = broken.stderr.replaceAll('\\', '/');
+        const local = `Cannot find module './${path.basename(name)}'`;
+        assert.ok(message.includes(name) || (message.includes(local) &&
+          message.includes(path.join(cwd, path.dirname(name)).replaceAll('\\', '/') + '/')), broken.stderr);
       } finally {
         renameSync(held, target);
       }
     });
   }
+  await t.test('offline diagnostics use the package declaration, never a host instance', () => {
+    const diagnose = () => spawnSync(process.execPath, ['--no-warnings', 'diagnose.mjs', '--json'], {
+      cwd, encoding: 'utf8', timeout: 10000, env: {HOME: tmp, USERPROFILE: tmp, SystemRoot: process.env.SystemRoot},
+    });
+    const manifest = path.join(cwd, 'package.json');
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    const cli = diagnose();
+    assert.ifError(cli.error);
+    assert.equal(cli.status, 0, cli.stderr);
+    const report = JSON.parse(cli.stdout);
+    assert.equal(report.scope, 'offline');
+    assert.equal(report.mode, null);
+    assert.equal(report.plugin, pkg.version);
+    assert.equal(report.sqliteApi, true);
+
+    // Only mutate the disposable unpacked fixture after the closure checks.
+    pkg.engines.dsh = 'synthetic-drift';
+    writeFileSync(manifest, JSON.stringify(pkg));
+    const broken = diagnose();
+    assert.ifError(broken.error);
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stdout, '');
+    assert.equal(broken.stderr.trim(), '离线诊断失败：请核对包的完整性和版本声明。');
+  });
 });

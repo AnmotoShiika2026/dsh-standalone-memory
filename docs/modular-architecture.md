@@ -1,4 +1,4 @@
-# 原话记忆 1.0.0 模块开发指南
+# 原话记忆模块开发指南
 
 修改召回排序时，先看 [召回策略](../modules/recall.cjs) 的 `scoreRecall`。如果候选来源、权限和输入输出都不变，通常只需调整这个模块与对应测试。要让一个新功能收到宿主消息，则要在 [模块清单](../modules/catalog.mjs) 中登记，并验证停用和卸载。
 
@@ -6,10 +6,10 @@
 
 | 要改的行为 | 主要位置 | 验证重点 |
 |---|---|---|
-| 宿主事件、工具与提示 | [入口](../index.mjs)、[事件装配](../auto-host.mjs)、[写入监听](../auto-capture-host.mjs)、[召回监听](../auto-recall-host.mjs) | 消息来自当前原生会话，提示和工具只能消费当前轮 |
+| 宿主事件、工具与提示 | [入口](../index.mjs)、[事件装配](../auto-host.mjs)、[写入监听](../modules/capture/auto-capture-host.mjs)、[召回监听](../modules/recall/auto-recall-host.mjs) | 消息来自当前原生会话，提示和工具只能消费当前轮 |
 | 精选与召回 | [公共准入](../modules/admission.cjs)、[精选](../modules/capture.cjs)、[召回](../modules/recall.cjs) | 写入和读出分开验证，保留 [兼容导出](../auto-policy.cjs) |
 | 手动保存与历史 | [手动工具](../modules/manual.mjs)、[原话核验](../modules/quotes.mjs)、[历史](../modules/history.mjs) | 原话身份、拒绝、撤回及跨域隔离 |
-| 配置、模型、存储与管理 | [配置](../settings-host.mjs)、[模型](../modules/profile.mjs)、[存储](../modules/store.mjs)、[控制台](../modules/console.mjs) | 每次操作核对归属，管理请求限所有者，及时关闭资源 |
+| 配置、模型、存储与管理 | [配置](../modules/console/settings-host.mjs)、[模型](../modules/profile.mjs)、[存储](../modules/store.mjs)、[控制台](../modules/console.mjs) | 每次操作核对归属，管理请求限所有者，及时关闭资源 |
 
 ## 增加一个内置模块
 
@@ -64,4 +64,4 @@ node --no-warnings --test --test-concurrency=1 tests/modular-runtime.test.mjs te
 npm pack --offline --ignore-scripts --dry-run
 ```
 
-最后在独立 DSH profile 实装同一份包，分别核对版本、工具注册、跨进程回读和卸载结果。记录宿主版本及未测范围。
+最后按[发布检查](../RELEASE.md)在独立 DSH profile 核验同一份包，分别记录实际宿主版本、跨进程回读、安全降级和未测范围。

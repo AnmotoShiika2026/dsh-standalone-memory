@@ -1,9 +1,9 @@
-import selector from '../profile-assets.cjs';
+import selector from './vectors/profile-assets.cjs';
 import path from 'node:path';
-import {createEmbeddingRank} from '../embedding-provider.mjs';
-import {createOllama} from '../ollama-provider.mjs';
-import {LOCAL_MODELS,embedLocalModel,listLocalModels,installLocalModel} from '../local-model.mjs';
-import {profileContext, profileName} from '../host-adapter.mjs';
+import {createEmbeddingRank} from './vectors/embedding-provider.mjs';
+import {createOllama} from './vectors/ollama-provider.mjs';
+import {LOCAL_MODELS,embedLocalModel,listLocalModels,installLocalModel} from './vectors/local-model.mjs';
+import {profileContext, profileName} from './host/host-adapter.mjs';
 
 export function profileServices(ctx, config) {
   const pc=profileContext(ctx),owner=pc?.name,ownerDir=pc?.dir;

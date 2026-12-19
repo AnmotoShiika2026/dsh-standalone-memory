@@ -26,7 +26,7 @@ function host(t, config = {}, advisory) {
     identity: 'synthetic-persistence',
     async stat(id) {
       const s = logs.get(id);
-      return s && {header: s.header, revision: String(s.seq)};
+      return s && {formatStatus:'current', header: s.header, revision: String(s.seq)};
     },
     async open(id, access) {
       opens.push(id);
@@ -40,6 +40,7 @@ function host(t, config = {}, advisory) {
   };
   const settings = {configure() {}};
   function reload(){hooks.clear();tools.clear();prompts.clear();applyWithEverydayAdvisory({
+    effect(setup) { t.after(setup()); },
     sessions,
     get: key => ({settings, profileContext: profile, sessionPersistence: persistence})[key],
     on(name, handler) {

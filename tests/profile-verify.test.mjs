@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {hash,nativeDirectory,profileReceipts} from '../profile-directory.mjs';
-import {createConsole} from '../console-host.mjs';
+import {hash,nativeDirectory,profileReceipts} from '../modules/console/profile-directory.mjs';
+import {createConsole} from '../modules/console/console-host.mjs';
 
 // Entirely synthetic metadata. No real profile or session persistence is opened.
 function fixture(){

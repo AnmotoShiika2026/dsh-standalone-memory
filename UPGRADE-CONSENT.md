@@ -53,14 +53,14 @@
 通常先用聊天里的按日回查，那里才能核验宿主原事件。若源日志丢失、被裁剪、修订或不能核实，模型不应把插件的快照说成已核验引文。仅当你是资料所有者并确有维护需要，才用本地 CLI。以下在**实际已安装插件目录**运行，Node 需要支持 `node:sqlite` / FTS5；确保指向原 `DSH_HOME`，替换参数为自己的 profile 和工作区。不要把含私密资料的终端输出贴进工单。
 
 ```powershell
-node .\archive-local.cjs desktop 'C:\Projects\stage' list 2026-11-25 2026-11-25 1
-node .\archive-local.cjs desktop 'C:\Projects\stage' get '<来自列表的真实归档ID>' 0
+node .\modules\archive\archive-local.cjs desktop 'C:\Projects\stage' list 2026-11-25 2026-11-25 1
+node .\modules\archive\archive-local.cjs desktop 'C:\Projects\stage' get '<来自列表的真实归档ID>' 0
 ```
 
 本地 `list/get` 是**未核验**的本机快照，只供所有者查看，不是远端模型入口；归档已关闭时查看可能返回 `disabled`。分页以返回的 `nextOffset` 继续。需清除某**整场会话的插件归档**时，先检查来源和会话 ID、退出实例并备份；确认目标后才运行：
 
 ```powershell
-node .\archive-local.cjs desktop 'C:\Projects\stage' purge-session '<确认过的宿主会话ID>' --confirm
+node .\modules\archive\archive-local.cjs desktop 'C:\Projects\stage' purge-session '<确认过的宿主会话ID>' --confirm
 ```
 
 这不是删除精选笔记、备份、安全擦盘或销毁 DSH 源日志的命令。删除宿主日志也不会反向销毁本地快照。如确需两边都清除，分别处理插件资料和宿主自己的会话/备份，并核实结果。撤回或拒存后，若无法区分助手后续答复是否复述了受限资料，插件可能保守地不再提供相关助手原文；重新开启归档不等于取消这种保护。不要为找回旧台词而绕开保护或直接改库。

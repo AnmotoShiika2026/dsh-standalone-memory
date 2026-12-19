@@ -6,9 +6,9 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
 import core from '../core.cjs';
-import {createConsole,createLoadedDirectory} from '../console-host.mjs';
-import {hash} from '../profile-directory.mjs';
-import {importSelected} from '../import-host.mjs';
+import {createConsole,createLoadedDirectory} from '../modules/console/console-host.mjs';
+import {hash} from '../modules/console/profile-directory.mjs';
+import {importSelected} from '../modules/imports/import-host.mjs';
 
 test('fresh import catalog badges derive only from visible references in the exact owner workspace and sid', async t=>{
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'import-badge-'))), priorHome=process.env.DSH_HOME;

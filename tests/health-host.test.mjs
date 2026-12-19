@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import core from '../core.cjs';
-import {healthFor} from '../health.mjs';
-import {registerArchive} from '../archive-host.mjs';
+import {healthFor} from '../modules/console/health.mjs';
+import {registerArchive} from '../modules/archive/archive-host.mjs';
 import {registerAutomatic} from '../auto-host.mjs';
 
 const cwd = fs.realpathSync.native(process.cwd());

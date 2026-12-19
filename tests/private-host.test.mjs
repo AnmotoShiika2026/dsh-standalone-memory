@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {registerPrivateMemory} from '../private-host.mjs';
+import {registerPrivateMemory} from '../modules/privacy/private-host.mjs';
 import {apply} from '../index.mjs';
-import {hash} from '../profile-directory.mjs';
+import {hash} from '../modules/console/profile-directory.mjs';
 import {DatabaseSync} from 'node:sqlite';
 
 const secret = '  synthetic contact: invalid@example.invalid\nexact trailing space 🐋  ';
@@ -18,9 +18,15 @@ function fixture(t, result=async()=>({saved:true})) {
   const cwd=fs.realpathSync.native(profileDir), profile={dir:profileDir,name:'synthetic-profile'};
   const handlers=new Map(), prompts=[], tools=new Map(), writes=[];
   const ctx={get:key=>key==='profileContext'?profile:key==='settings'?{configure(){}}:undefined,sessions:new Map(),
+    effect(setup) { t.after(setup()); },
     on(name,fn){const list=handlers.get(name)??[];list.push(fn);handlers.set(name,list);},
     systemPrompt:{context:x=>prompts.push(x)},tools:{register:x=>tools.set(x.name,x)}};
-  if(result===null)apply(ctx,{autoCapture:false,autoRecall:false,legacyImport:false,historyLookup:false});
+  if(result===null){
+    const oldHome=process.env.DSH_HOME;
+    process.env.DSH_HOME=cwd;
+    t.after(()=>{if(oldHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=oldHome;});
+    apply(ctx,{autoCapture:false,autoRecall:false,legacyImport:false,historyLookup:false});
+  }
   else registerPrivateMemory(ctx,request=>{writes.push(request);return result(request);},'win32');
   function session(id='synthetic-session') {
     const es=[], s={id,header:{id,cwd},inheritedEventCount:0,isOwnSeq:i=>es[i]!==undefined,eventAt:i=>es[i],events:es};
@@ -106,9 +112,7 @@ test('intervening native turn, aborted offer, expiration, or changed session can
 });
 
 test('full plugin ordinary archive excludes private disclosure and assistant echo',async t=>{
-  const f=fixture(t,null),h=f.session(),oldHome=process.env.DSH_HOME;
-  process.env.DSH_HOME=f.cwd;
-  t.after(()=>{if(oldHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=oldHome;});
+  const f=fixture(t,null),h=f.session();
   const finished=async(turn,text)=>{
     const emit=async(type,data,surfaceOp)=>{const e={seq:h.s.events.length,time:Date.now(),type,data,...(surfaceOp?{surfaceOp}:{})};h.s.events.push(e);await f.fire('session/event',h.s,e);};
     await emit('assistant/message',{turn,step:0,stream:[{type:'chunk',chunk:{type:'finish',reason:'stop'}}],message:{role:'assistant',id:`assistant-${turn}`,source:{kind:'model'},content:[{type:'text',text}]}},'append');

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {catalogCache} from '../catalog-cache.mjs';
-import {createOllama} from '../ollama-provider.mjs';
-import {createEmbeddingRank} from '../embedding-provider.mjs';
-import {readStartupConfig} from '../settings-host.mjs';
+import {catalogCache} from '../modules/console/catalog-cache.mjs';
+import {createOllama} from '../modules/vectors/ollama-provider.mjs';
+import {createEmbeddingRank} from '../modules/vectors/embedding-provider.mjs';
+import {readStartupConfig} from '../modules/console/settings-host.mjs';
 
 const bom='\uFEFF',bad=[' '+bom,bom+bom];
 test('vector configuration accepts one initial signature only; invalid schema stays invalid',()=>{

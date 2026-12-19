@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createEmbeddingRank,validateEmbeddingConfig} from '../embedding-provider.mjs';
-import {rankVerified,registerSemantic} from '../semantic-host.mjs';
-import {createConsole} from '../console-host.mjs';
+import {createEmbeddingRank,validateEmbeddingConfig} from '../modules/vectors/embedding-provider.mjs';
+import {rankVerified,registerSemantic} from '../modules/vectors/semantic-host.mjs';
+import {createConsole} from '../modules/console/console-host.mjs';
 test('both entry points reject unrequested, disabled and withdrawn queries before remote I/O',async()=>{
  const source={kind:'host-user-quote',sessionId:'s',seq:0,block:0,utf16Offset:0,utf16Length:6};
  const msg=(id,text)=>({id,role:'user',source:{kind:'user'},content:[{type:'text',text}]});

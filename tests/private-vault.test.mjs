@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import vault from '../private-vault.cjs';
+import vault from '../modules/privacy/private-vault.cjs';
 
 const { savePrivateMemory } = vault;
 const dirname = 'private-memory-v1';

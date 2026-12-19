@@ -24,8 +24,8 @@ test('replacement store must satisfy the built-in service contract before its co
   let started = false;
   const run = start => compileModules([
     {...store, start},
-    {id:'consoleScope',start:()=>({})},
-    {id:'consumer',requires:{store:1},start() { started = true; }},
+    {id:'consoleScope',start:()=>({directory:{owns(){},validManual(){},referencePage(){}}})},
+    {id:'consumer',requires:{store:2},start() { started = true; }},
   ])();
   for (const missing of ['withStore', 'openStore', 'context']) {
     const provider = {withStore(){}, openStore(){}, context(){}};
@@ -80,7 +80,8 @@ test('built-in catalogue omits disabled modules and accepts a new feature with n
     registered = true;
   }};
   const current = modules.find(x=>x.id==='current');
-  compileModules([sample,{...current,start:()=>()=> 'active'},{id:'store',start:()=>({})}])();
+  const store = {id:'store',version:2,start:()=>({context(){},openStore(){},withStore(){}})};
+  compileModules([sample,{...current,start:()=>()=> 'active'},store])();
   assert.equal(registered,true);
 });
 
@@ -128,4 +129,105 @@ test('a rejected async result never becomes a valid service', async () => {
     {id:'child',optional:true,requires:{fault:1},start:()=>log.push('wrong')}])((...args)=>log.push(args));
   await Promise.resolve();
   assert.deepEqual(log,[['fault','failed'],['child','unavailable'],['fault','asyncFailure']]);
+});
+
+test('a replacement cannot remove the contract required by its consumer', () => {
+  const current = memoryModules({}, {}, {}).find(m => m.id === 'current');
+  const calls = [];
+  const consumer = {...current, start() { calls.push('started'); }};
+  for (const service of [undefined, {}, {context(){}, openStore(){}, withStore: true}]) {
+    const replacement = {id:'store',version:2, start:()=>service, accepts:()=>true};
+    assert.throws(() => compileModules([consumer, replacement])(), /store/);
+  }
+  assert.deepEqual(calls, []);
+  compileModules([consumer, {id:'store',version:2, start:()=>({context(){}, openStore(){}, withStore(){}})}])();
+  assert.deepEqual(calls, ['started']);
+});
+
+test('malformed dependency declarations cannot silently compile as empty', () => {
+  for (const requires of [false, 0, '', [], new Map(), Object.create({missing:1}),
+    {[Symbol('hidden')]:1}, Object.defineProperty({}, 'missing', {value:1})]) {
+    assert.throws(() => compileModules([{id:'bad', requires, start(){}}]), /dependency/);
+  }
+});
+
+test('rejected disposal and diagnostics do not escape or interrupt cleanup', async () => {
+  const seen = [];
+  const dispose = compileModules([{id:'service', start(_, onDispose) {
+    onDispose(() => seen.push('released'));
+    onDispose(async () => { throw Error('private'); });
+  }}])(async (...args) => { seen.push(args); throw Error('private report'); });
+  dispose(); dispose();
+  await new Promise(setImmediate);
+  assert.deepEqual(seen, ['released', ['service','cleanupFailed']]);
+});
+
+test('typed dependencies require synchronous acceptance and roll back the affected scope', async () => {
+  const events = [];
+  const provider = {id:'clock', start(_, dispose) { dispose(() => events.push('closed')); return 1; }};
+  const clock = {version:1, accepts:async () => { throw Error('private'); }};
+  const consumer = {id:'timer', requires:{clock}, start() { events.push('started'); }};
+  const report = (...args) => events.push(args);
+  assert.throws(() => compileModules([provider, consumer])(report), /service: clock/);
+  await new Promise(setImmediate);
+  assert.deepEqual(events, ['closed', ['clock','asyncFailure']]);
+  events.length = 0;
+  const dispose = compileModules([provider, {...consumer, optional:true},
+    {id:'other', start(){ events.push('other'); }}])(report);
+  await new Promise(setImmediate);
+  assert.deepEqual(events, [['timer','failed'], 'other', ['clock','asyncFailure']]);
+  dispose();
+  assert.equal(events.at(-1), 'closed');
+});
+
+const enabled = {experimentalEverydayReminder:true, sessionIsolation:true};
+const dependency = (id, key, config=enabled) => memoryModules({}, config, {}).find(m => m.id === id).requires[key].accepts;
+
+test('console validates its full directory while the store only requires ownership', () => {
+  const accepts = dependency('console', 'consoleScope');
+  const directory = {owns(){}, groups(){}, managementGroups(){}, isolationGroups(){}, fileTargets(){},
+    workspaceTitle(){}, issueManual(){}, resolveManual(){}, validManual(){}, recheckManual(){},
+    resolve(){}, valid(){}, recheck(){}, flags(){}, imported(){}, referencePage(){}};
+  const scope = {directory, select(){}, catalog(){}};
+  assert.equal(accepts(scope), true);
+  for (const key of ['select','catalog']) assert.equal(accepts({...scope,[key]:undefined}), false, key);
+  for (const key of Object.keys(directory)) {
+    assert.equal(accepts({...scope,directory:{...directory,[key]:undefined}}), false, key);
+  }
+  assert.equal(dependency('store','consoleScope')({directory:{owns(){}}}), true);
+});
+
+test('everyday generation requires a named owner and directory', () => {
+  const accepts = dependency('everyday', 'profile');
+  const profile = {models(){}, ownerProfile(){}, owner:'demo', ownerDir:import.meta.dirname};
+  assert.equal(accepts(profile), true);
+  for (const key of ['owner','ownerDir']) for (const value of [undefined, ' ', null, false]) {
+    assert.equal(accepts({...profile,[key]:value}), false, key);
+  }
+});
+
+test('everyday replacements preserve configured isolation and optional time zone', () => {
+  const accepts = dependency('reminder','everyday');
+  const service = {generation(){}, isManagement(){}, globalIsolation:true, timeZone:undefined};
+  assert.equal(accepts(service), true);
+  const {timeZone, ...missing} = service;
+  assert.equal(accepts(missing), false);
+  for (const globalIsolation of [undefined, false, 'true']) {
+    assert.equal(accepts({...service,globalIsolation}), false);
+  }
+  const zoned = dependency('reminder','everyday',{...enabled,futureTimeZone:'Asia/Shanghai'});
+  assert.equal(zoned(service), false);
+  assert.equal(zoned({...service,timeZone:'Asia/Shanghai'}), true);
+});
+
+test('storage routing v2 refuses mixed providers and consumers before startup', () => {
+  const modules = memoryModules({}, {}, {});
+  const store = modules.find(m => m.id === 'store');
+  const readers = modules.filter(m => Object.hasOwn(m.requires ?? {}, 'store'));
+  assert.ok(readers.some(m => m.id === 'manual') && readers.some(m => m.id === 'history'));
+  for (const reader of readers) assert.equal(reader.requires.store.version, 2, reader.id);
+  assert.equal(store.version, 2);
+  const incompatible = /Incompatible memory dependency: .* -> store/;
+  assert.throws(() => compileModules(modules.map(m => m === store ? {...m,version:1} : m)), incompatible);
+  assert.throws(() => compileModules([...modules, {id:'legacy', requires:{store:1},start(){}}]), incompatible);
 });

@@ -40,7 +40,7 @@ function host(t, config = {}) {
     identity: 'synthetic-everyday-persistence',
     async stat(sid) {
       const session = sessions.get(sid);
-      if (session) return {header: session.header, revision: String(session.seq)};
+      if (session) return {formatStatus:'current', header: session.header, revision: String(session.seq)};
     },
     async open(sid, access) {
       const session = sessions.get(sid);
@@ -52,6 +52,7 @@ function host(t, config = {}) {
     },
   };
   apply({sessions,
+    effect(setup) { t.after(setup()); },
     get: name => ({profileContext, sessionPersistence, settings: {configure() {}}})[name],
     on(name, fn) {
       if (!hooks.has(name)) hooks.set(name, []);

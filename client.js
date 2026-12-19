@@ -191,9 +191,83 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
   const purposes={legacy:'import',isolation:'isolation'};
   const blockedLabels={profile_unverified:'不能核验为当前配置的会话',derived_session:'派生会话不支持此操作',unsupported_session:'这种会话不支持此操作',workspace_unavailable:'工作区不可用',ambiguous_session:'会话身份不唯一'};
   const pageInfo={settings:['配置范围','选择今后要启用的记忆功能。'],models:['检索配置','选择当前 profile 使用的嵌入模型。'],legacy:['历史迁移','将所选旧会话的可读内容存为后导入记录。'],isolation:['隐私范围','决定哪些会话需要单独保存和查找记忆。'],main:['资料查阅','先选择会话，再读取、核对或维护其中的记录。']};
-  function Home(){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 1.0.0'},'v1.0.0')),
+  const compatOrder=['lifecycle','settings','events','tools','prompt','console','features','persistence','storage'];
+  const compatTitles={lifecycle:'生命周期',settings:'设置',events:'事件',tools:'工具',prompt:'提示词',console:'管理面板',features:'功能',persistence:'持久化',storage:'存储'};
+  const compatModes={full:'完整',degraded:'降级',protected:'受保护',stopped:'已停止'};
+  const compatStates={available:'可用',unverified:'未核验',missing:'缺失',unsupported:'不支持',rejected:'已拒绝',timeout:'超时',unavailable:'不可用',empty:'空'};
+  const compatEvidence={registration:'宿主登记',operation:'运行操作观察',none:'没有可用证据'};
+  const compatImpact={core:'核心',optional:'可选',scoped:'限定范围'};
+  const compatActions={none:'无需操作',verify:'需要核验',check_host:'检查宿主',keep_closed:'保持关闭'};
+  const compatVersionSafe=v=>typeof v==='string'&&/^(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})$/u.test(v);
+  // Compatibility text is built only from the fixed maps above, never from raw host strings.
+  function compatView(d){
+    if(!obj(d)||d.version!==1||d.adapter!=='dsh-v1'||d.plugin!=='1.1.0'||d.behavior!=='unverified'||d.format!==0||d.dsh!==null||d.range!=='>=0.2.2-0 <0.3.0'||!Array.isArray(d.capabilities)||d.capabilities.length>64)return null;
+    const mode=lookup(compatModes,d.mode);
+    if(!mode||!(d.node===null||compatVersionSafe(d.node))||!(d.sqlite===null||compatVersionSafe(d.sqlite)))return null;
+    const seen=new Set(),rows=[];let hidden=false,observed='full';
+    for(const c of d.capabilities){
+      if(!obj(c)||typeof c.name!=='string'||!Object.hasOwn(compatTitles,c.name)||seen.has(c.name)){hidden=true;continue;}
+      seen.add(c.name);
+      const state=lookup(compatStates,c.state),evidence=lookup(compatEvidence,c.evidence),impact=lookup(compatImpact,c.impact),action=lookup(compatActions,c.action);
+      if(!state||!evidence||!impact||!action){hidden=true;continue;}
+      const expected=compatOrder.indexOf(c.name)<5?'core':['console','features'].includes(c.name)?'optional':'scoped';
+      if(c.impact!==expected)return null;
+      const unknown=c.state==='unverified',failed=!unknown&&c.state!=='available'&&c.state!=='empty';
+      const advice=unknown?'verify':!failed?'none':expected==='scoped'?'keep_closed':'check_host';
+      if(c.action!==advice||(c.evidence==='none')!==unknown)return null;
+      if(failed&&observed!=='stopped'){
+        if(expected==='core')observed='stopped';
+        else if(expected==='scoped')observed='protected';
+        else if(observed==='full')observed='degraded';
+      }
+      rows.push({name:c.name,state,evidence,impact,action,advice});
+    }
+    if(rows.length<compatOrder.length)hidden=true;
+    if(!hidden&&d.mode!=='stopped'&&observed!==d.mode)return null;
+    rows.sort((a,b)=>compatOrder.indexOf(a.name)-compatOrder.indexOf(b.name));
+    const recovery=new Set();
+    if(!hidden&&d.mode==='stopped')recovery.add('核对加载器的版本限制和核心注册失败原因，不要使用版本豁免。');
+    for(const row of rows){
+      if(row.advice==='check_host'&&['console','features'].includes(row.name))recovery.add('检查可选功能的注册和清理结果；只继续使用已独立核验的能力。');
+      if(row.advice!=='keep_closed')continue;
+      if(row.name==='persistence')recovery.add('核对冷读服务身份与日志格式，不把读取失败当成空历史。');
+      if(row.name==='storage')recovery.add('先核对配置身份、数据根和格式；不换库、不降级数据库。');
+    }
+    return {mode,plugin:d.plugin,node:d.node??'未提供',sqlite:d.sqlite??'未提供',range:d.range,format:d.format,rows,hidden,recovery:[...recovery]};
+  }
+  function HostCompatibility({invoke}){
+    const [busy,setBusy]=React.useState(false),[report,setReport]=React.useState(null),[issue,setIssue]=React.useState('');
+    const live=React.useRef(false),lock=React.useRef(false),seq=React.useRef(0);
+    React.useEffect(()=>{live.current=true;return()=>{live.current=false;++seq.current;lock.current=false}},[]);
+    async function check(){
+      if(lock.current)return;lock.current=true;const run=++seq.current;
+      setBusy(true);setIssue('');setReport(null);
+      let view=null,failed=false;
+      try{view=compatView(await invoke({op:'compatibility'}))}catch(e){failed=true}
+      if(!live.current||seq.current!==run)return;
+      lock.current=false;setBusy(false);
+      if(failed)setIssue('兼容检查未能完成，请稍后重试。');
+      else if(!view)setIssue('兼容报告无法识别，未显示任何内容。');
+      else setReport(view);
+    }
+    return h('section',{className:'stm-box','aria-label':'宿主兼容检查'},
+      h('h4',null,'宿主兼容检查'),
+      h('p',null,'由你手动读取当前实例的只读兼容报告；不读取会话、消息、文件或数据库，不改动设置，也不会自动运行。'),
+      h('button',{type:'button',disabled:busy,onClick:()=>{void check()}},'宿主兼容检查'),
+      busy&&h('p',{role:'status'},'正在读取兼容报告…'),
+      issue&&h('p',{role:'alert'},issue),
+      report&&h('div',null,
+        !report.hidden&&h('p',null,'运行模式：'+report.mode+'。该模式仅指当前已观察到的运行链，不是兼容结论。'),
+        h('p',null,'插件版本：'+report.plugin+'；适配器：dsh-v1；Node 版本：'+report.node+'；SQLite 版本：'+report.sqlite+'。'),
+        h('p',null,'诊断内部契约：v1。',...report.recovery),
+        h('p',null,'DSH 版本：未核验（未提供）；声明支持范围：'+report.range+'；支持的格式代数：'+report.format+'；实际行为：未核验。'),
+        h('p',null,'DSH 版本、真实行为和实际库格式未核验；格式代数只表示支持的代数，不代表当前数据库格式。'),
+        h('ul',{'aria-label':'宿主能力'},...report.rows.map(r=>h('li',{key:r.name},compatTitles[r.name]+'（'+r.name+'）：状态：'+r.state+'；依据：'+r.evidence+'；影响：'+r.impact+'；建议：'+r.action+'。'))),
+        report.hidden&&h('p',{role:'status'},'报告中有无法识别或缺失的项目，已隐藏；其余只按固定映射显示。')));
+  }
+  function Home({invoke}={}){return h('article',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},'使用指南'),h('h3',null,'让记忆回到原话'),h('p',null,'保存值得留下的说法，需要时回到出处核对。'),h('small',{className:'stm-version','aria-label':'插件版本 1.1.0'},'v1.1.0')),
     h('h4',null,'主要功能'),h('div',{className:'stm-cards'},...[['01','精选记忆','收录有用的原话、偏好和更正，保留它们来自哪段对话。'],['02','对话归档','按日期和说话人回查已归档的原文；旧会话可由你选择导入。'],['03','会话隔离','让指定会话只使用自己的记忆，避免与同一工作区内的其他对话混用。']].map(([i,t,d])=>h('div',{className:'stm-card',key:i},h('span',{className:'stm-kicker'},i),h('h5',null,t),h('p',null,d)))),
-    h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')))}
+    h('h4',null,'使用方法'),h('ol',{className:'stm-guide'},h('li',null,'在「常规设置」选择需要的功能，保存后重启 DSH。'),h('li',null,'想补录旧内容或单独保护某个会话时，在对应页面勾选会话，核对范围后再确认。'),h('li',null,'在对话中说「记住这句话」，或在「查询及其他」选中会话，查看记忆和归档原文。')),h(HostCompatibility,{invoke}))}
   const css=`
   .stm-studio{--line:var(--dsw-alias-border-l2,rgba(128,128,128,.35));--muted:var(--dsw-alias-label-secondary,currentColor);--wash:rgba(128,128,128,.075);color:var(--dsw-alias-label-primary,inherit);width:100%;max-width:860px;min-width:0;font-size:.875em;line-height:1.55;overflow-wrap:anywhere;container-type:inline-size}
   .stm-studio *{box-sizing:border-box}.stm-studio h2,.stm-studio h3,.stm-studio h4,.stm-studio h5{margin:0;font-weight:650}.stm-studio h2{font-size:17px}.stm-studio h3{font-size:19px;line-height:1.4}.stm-studio h4{font-size:13px;margin:20px 0 9px}.stm-studio h5{font-size:12px;margin:4px 0}.stm-studio p{margin:6px 0 12px}.stm-studio small,.stm-kicker,.stm-hero p,.stm-card p{color:var(--muted)}.stm-kicker{font-size:11px;font-weight:650;letter-spacing:.09em}
@@ -436,7 +510,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
     return h('section',{'aria-label':'原话记忆',className:'stm-studio'},
       h('style',null,css),h('h2',null,'原话记忆'),h('div',{role:'tablist','aria-label':'原话记忆导航',className:'stm-tabs'},...Object.entries(tabTitles).map(([key,title],i,entries)=>h('button',{key,type:'button',role:'tab',id:'stm-tab-'+key,'aria-controls':'stm-tabpanel','aria-selected':tab===key,tabIndex:tab===key?0:-1,disabled:writing.current,onClick:()=>switchTab(key),onKeyDown:e=>{const n=entries.length,j={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];if(j===undefined)return;e.preventDefault();e.currentTarget.parentNode.children[j].focus();switchTab(entries[j][0])}},title))),
       h('div',{role:'tabpanel',id:'stm-tabpanel','aria-labelledby':'stm-tab-'+tab},
-        tab==='home'?h(Home):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),grouped?btn('刷新会话清单',()=>refresh()):h('p',null,pageInfo[tab][1])),
+        tab==='home'?h(Home,{invoke}):h('section',null,h('header',{className:'stm-hero'},h('span',{className:'stm-kicker'},pageInfo[tab][0]),h('h3',null,tabTitles[tab]),grouped?btn('刷新会话清单',()=>refresh()):h('p',null,pageInfo[tab][1])),
           tab==='settings'||tab==='models'?h(Settings,{key:tab,request,invoke,modelsOnly:tab==='models'}):grouped?null:h('div',{className:'stm-box'},h('p',null,'仅列出当前配置下可核验的会话。选择会话不会自动读取聊天正文。'),btn('刷新会话清单',()=>refresh()),tab==='main'&&catalog&&(ready?h(DataActions,{invoke,catalog}):h('ul',{'aria-label':'缓存会话目录'},...catalog.map(w=>h('li',{key:w.workspaceId},workspaceName(w),h('ul',null,...w.items.map(s=>h('li',{key:s.key},s.label))))))))),
         tab==='legacy'&&h(SelectedFileImport,{invoke,onImported:()=>refresh('legacy')}),
         grouped&&h('section',null,h('p',null,isolation?'勾选并保存，将该会话的记忆移入私域；取消勾选并保存，将其移回同一工作区共享。保存只修改本次有变化的项目，全局隔离优先。':'手动选择并确认后，仅将所选旧会话存为「后导入」记录，不写精选记忆，不修改原会话。'),
@@ -574,9 +648,15 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       if (reply?.ok !== true) throw new DisplayError('未收到有效回执');
       return reply.value;
     }
-    const request = async (op, payload = {}) => {
+    // This browser entry is loaded separately from the Node adapters.
+    const localOnly = operation => async (...args) => {
       const connection = ctx.get('connection');
-      if (!connection.isLoopback) throw new Error('仅允许从本机 DSH 读取或更改配置');
+      if (connection?.isLoopback !== true) throw new Error('仅允许在本机 DSH 控制台操作');
+      const value = await operation(...args);
+      if (ctx.get('connection') !== connection || connection.isLoopback !== true) throw new DisplayError(uncertain);
+      return value;
+    };
+    const request = localOnly(async (op, payload = {}) => {
       const api = ctx.remote.settings;
       if (op === 'saveVector') {
         if(typeof payload.value!=='string'||!Number.isSafeInteger(payload.revision)) throw new Error('invalid_vector_config');
@@ -592,9 +672,8 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
       if (!section) throw new Error('宿主未注册原话记忆配置');
       if (!Number.isSafeInteger(section.revision)) throw new Error('缺少配置版本，不能安全保存');
       return { ...valid(section.value), revision: section.revision, writable: descriptor.writable === true && descriptor.hasDocument === true };
-    };
-    async function invoke(req){
-      if(!ctx.get('connection').isLoopback) throw new Error('仅允许在本机 DSH 控制台操作');
+    });
+    const invoke = localOnly(async req => {
       const method='dispatch', rpcId=crypto.randomUUID();
       const response=await fetch('/standalone-memory-console/dispatch',{method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId,method,payload:req})});
       if(!response.ok)throw new DisplayError('请求未得到有效回应。请检查本机连接，再核对当前状态。');
@@ -606,7 +685,7 @@ window.__ModuleLoader__.load({ id: 'dsh-standalone-memory', factory: (require) =
         throw new DisplayError(lookup(reasons,code)||uncertain);
       }
       return reply.data;
-    }
+    });
     slots.inject('settings.section', () => slots.register({ name: 'settings.section', id: 'standalone-memory', label: '原话记忆', order: 35 }, () => h(Console, { request, invoke })));
   } };
 } });

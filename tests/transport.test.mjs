@@ -9,7 +9,7 @@ import {execFile} from 'node:child_process';
 import {mkdtemp, writeFile, rm, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {request, collectBody, disposeBody, MAX_REDIRECTS} from '../transport.mjs';
+import {request, collectBody, disposeBody, MAX_REDIRECTS} from '../modules/vectors/transport.mjs';
 
 const CERT1 = `-----BEGIN CERTIFICATE-----
 MIIBqDCCAU6gAwIBAgIUAoCCLUprYtdYSKZSANlSbmruoSwwCgYIKoZIzj0EAwIw
@@ -71,9 +71,27 @@ const run = (code, nodeArgs = [], scriptArgs = [], env = {}) => new Promise((res
     {env: {...process.env, ...env}, timeout: 30000},
     (error, stdout, stderr) => (error ? reject(Object.assign(error, {stdout, stderr})) : resolve(stdout)));
 });
-const transportUrl = JSON.stringify(new URL('../transport.mjs', import.meta.url).href);
+const transportUrl = JSON.stringify(new URL('../modules/vectors/transport.mjs', import.meta.url).href);
 const tmp = () => mkdtemp(path.join(os.tmpdir(), 'transport-test-'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('offline entry and refused requests do not initialize network transports', async () => {
+  const entry = JSON.stringify(new URL('../index.mjs', import.meta.url).href);
+  const script = `
+    const before = new Set(process.moduleLoadList);
+    const {apply} = await import(${entry});
+    const {request} = await import(${transportUrl});
+    let refused;
+    try { await request('file:///not-a-network-target'); } catch (error) { refused = error.code; }
+    await new Promise(setImmediate);
+    const loaded = ['http','https','tls'].filter(name => {
+      const key = 'NativeModule ' + name;
+      return !before.has(key) && process.moduleLoadList.includes(key);
+    });
+    process.stdout.write(JSON.stringify({entry:typeof apply, wasm:typeof WebAssembly, refused, loaded}));`;
+  const output = await run(script, ['--input-type=module','--jitless','--unhandled-rejections=strict']);
+  assert.deepEqual(JSON.parse(output), {entry:'function', wasm:'undefined', refused:'transport_url', loaded:[]});
+});
 
 test('plain HTTP is refused unless the caller opts in for a loopback endpoint', async t => {
   const s = await serve((req, res) => {
@@ -271,7 +289,7 @@ test('cloud embedding runs end to end over the transport, with no fetch injectio
     });
   }, {secure: true});
   t.after(() => s.close());
-  const script = `const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../embedding-provider.mjs', import.meta.url).href)});
+  const script = `const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../modules/vectors/embedding-provider.mjs', import.meta.url).href)});
 const config = {provider: 'openai', baseUrl: process.argv[1], model: 'synthetic-embed', cloudConsent: true};
 const rank = createEmbeddingRank(() => config, () => { throw Error('no builtin'); }, {getKey: () => 'synthetic-token'});
 const result = await rank('synthetic query', [{id: 'a', text: 'first row'}, {id: 'b', text: 'second row'}],
@@ -293,7 +311,7 @@ test('cloud embedding still refuses a redirect without a second request', async 
   const hits = [];
   const s = await serve((req, res) => { hits.push(req.url); res.writeHead(307, {location: '/elsewhere'}); res.end(); }, {secure: true});
   t.after(() => s.close());
-  const script = `const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../embedding-provider.mjs', import.meta.url).href)});
+  const script = `const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../modules/vectors/embedding-provider.mjs', import.meta.url).href)});
 const config = {provider: 'openai', baseUrl: process.argv[1], model: 'synthetic-embed', cloudConsent: true};
 const rank = createEmbeddingRank(() => config, () => { throw Error('no builtin'); }, {getKey: () => 'synthetic-token'});
 const result = await rank('synthetic query', [{id: 'a', text: 'first row'}], {authorized: () => true, canSend: () => true});
@@ -339,7 +357,7 @@ test('no-WASM cloud embedding: --jitless child without Fetch globals reaches a T
   }, {secure: true});
   t.after(() => s.close());
   const script = `for (const name of ['fetch', 'Headers', 'Request', 'Response']) delete globalThis[name];
-const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../embedding-provider.mjs', import.meta.url).href)});
+const {createEmbeddingRank} = await import(${JSON.stringify(new URL('../modules/vectors/embedding-provider.mjs', import.meta.url).href)});
 const config = {provider: 'openai', baseUrl: process.argv[1], model: 'synthetic-embed', cloudConsent: true};
 const rank = createEmbeddingRank(() => config, () => { throw Error('no builtin'); }, {getKey: () => 'synthetic-token'});
 const result = await rank('synthetic query', [{id: 'a', text: 'first row'}, {id: 'b', text: 'second row'}],
@@ -371,8 +389,8 @@ test('no-WASM download: --jitless install runs on the transport and still fails 
     res.end(Buffer.alloc(683666));
   });
   t.after(() => s.close());
-  const modelUrl = JSON.stringify(new URL('../local-model.mjs', import.meta.url).href);
-  const routeUrl = JSON.stringify(new URL('../transport.mjs', import.meta.url).href);
+  const modelUrl = JSON.stringify(new URL('../modules/vectors/local-model.mjs', import.meta.url).href);
+  const routeUrl = JSON.stringify(new URL('../modules/vectors/transport.mjs', import.meta.url).href);
   const script = `for (const name of ['fetch', 'Headers', 'Request', 'Response']) delete globalThis[name];
 const {installLocalModel} = await import(${modelUrl});
 const {request} = await import(${routeUrl});
@@ -421,8 +439,8 @@ test('no-WASM download caps: an oversized body and an off-allowlist redirect are
     res.end(Buffer.alloc(700000));
   });
   t.after(() => s.close());
-  const modelUrl = JSON.stringify(new URL('../local-model.mjs', import.meta.url).href);
-  const routeUrl = JSON.stringify(new URL('../transport.mjs', import.meta.url).href);
+  const modelUrl = JSON.stringify(new URL('../modules/vectors/local-model.mjs', import.meta.url).href);
+  const routeUrl = JSON.stringify(new URL('../modules/vectors/transport.mjs', import.meta.url).href);
   const script = `for (const name of ['fetch', 'Headers', 'Request', 'Response']) delete globalThis[name];
 const {installLocalModel} = await import(${modelUrl});
 const {request} = await import(${routeUrl});
@@ -468,8 +486,8 @@ test('no-WASM Ollama: --jitless child with Fetch globals deleted reads and embed
     });
   });
   t.after(() => s.close());
-  const ollamaUrl = JSON.stringify(new URL('../ollama-provider.mjs', import.meta.url).href);
-  const routeUrl = JSON.stringify(new URL('../transport.mjs', import.meta.url).href);
+  const ollamaUrl = JSON.stringify(new URL('../modules/vectors/ollama-provider.mjs', import.meta.url).href);
+  const routeUrl = JSON.stringify(new URL('../modules/vectors/transport.mjs', import.meta.url).href);
   const script = `for (const name of ['fetch', 'Headers', 'Request', 'Response']) delete globalThis[name];
 const {createOllama} = await import(${ollamaUrl});
 const {request} = await import(${routeUrl});

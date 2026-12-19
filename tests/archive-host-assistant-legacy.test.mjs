@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {registerArchive} from '../archive-host.mjs';
+import {registerArchive} from '../modules/archive/archive-host.mjs';
 
 const cwd = fs.realpathSync.native(process.cwd());
 const reply = 'Synthetic visible reply. 第二段。';

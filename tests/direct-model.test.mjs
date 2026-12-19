@@ -13,7 +13,7 @@ test('opt-in: real small weights, two synthetic sentences, offline after install
  t.diagnostic(`model=${model} shape=2x64 cosine=${cosine.toFixed(6)} inference fetches=0`);
 });
 import path from 'node:path';
-import {embedLocalModel,installLocalModel,listLocalModels,LOCAL_MODELS} from '../local-model.mjs';
+import {embedLocalModel,installLocalModel,listLocalModels,LOCAL_MODELS} from '../modules/vectors/local-model.mjs';
 
 const chineseModels=['bpemb/zh-wiki-10k-50d','bpemb/zh-wiki-50k-100d'];
 test('Chinese BPEmb presets come first and keep existing English ids',()=>assert.deepEqual(LOCAL_MODELS,[...chineseModels,'minishlab/potion-base-2M','minishlab/potion-base-4M']));
@@ -34,7 +34,7 @@ for(const [index,zh] of chineseModels.entries())test('opt-in: Chinese Wikipedia 
 
 // Hermetic doubles for the injected transport: a fetch no-WASM code path is
 // never consulted here, so no global fetch stub is installed or restored.
-import {Headers} from '../transport.mjs';
+import {Headers} from '../modules/vectors/transport.mjs';
 const reply=(status,{headers={},chunks=[]}={})=>({status,redirected:false,url:'https://hf-mirror.com/x',
  headers:new Headers(headers),body:(async function*(){for(const chunk of chunks)yield Buffer.from(chunk);})()});
 const redirectTo=(location)=>reply(302,{headers:{location}});

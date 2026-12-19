@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {verified} from '../archive-host.mjs';
-import {nativeUserText} from '../native-user.mjs';
+import {verified} from '../modules/archive/archive-host.mjs';
+import {nativeUserText} from '../modules/host/native-user.mjs';
 
 const original = 'A synthetic archive fixture';
 const header = {id:'source',cwd:process.cwd()};
@@ -18,7 +18,7 @@ async function verifyBoth(later,expected) {
   const events=[owner(0,[text(original)]),later];
   const live={id:header.id,header,seq:events.length,isOwnSeq:i=>i>=0&&i<events.length,eventAt:i=>events[i]};
   assert.equal(await verified({},live,db,row),expected,'live');
-  const persistence = {identity:Symbol('synthetic'),stat:()=>({header,revision:'v1'}),open:()=>({
+  const persistence = {identity:Symbol('synthetic'),stat:()=>({header,revision:'v1',formatStatus:'current'}),open:()=>({
     id:header.id,header,access:'read',inheritedEventCount:0,read:(i,n)=>({events:events.slice(i,i+n)}),close(){},
   })};
   assert.equal(await verified({get:()=>persistence},{id:'requester',header:{...header,id:'requester'}},db,row),expected,'read-only persisted');

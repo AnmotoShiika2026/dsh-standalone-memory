@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import core from './core.cjs';
-import archive from './archive-store.cjs';
-import iso from './session-isolation.cjs';
+import archive from './modules/archive/archive-store.cjs';
+import iso from './modules/storage/session-isolation.cjs';
 
 // Capture a fixed subset of actual idempotent DDL. This does not implement a
 // Store fast path or measure an equivalent replacement for Store creation.

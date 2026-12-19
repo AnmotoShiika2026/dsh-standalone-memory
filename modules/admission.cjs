@@ -1,7 +1,7 @@
 'use strict';
 // Deliberately narrow admission: false negatives are preferable to saving copied instructions.
 // The caller must supply the actual host-proven user body, never a rendered prompt.
-const facts = require('../context-facts.cjs');
+const facts = require('./recall/context-facts.cjs');
 const secret = /(?:密码|口令|令牌|密钥|私钥|验证码|身份证|银行卡|手机号|住址|\b(?:password|passwd|secret|private key|api[ _-]?key|bearer|access token|credential|social security|home address)\b|sk-[\w-]{8,}|gh[pousr]_[\w]{8,}|AKIA[A-Z0-9]{16}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/)/iu;
 const pasted = /[\r\n\u0000-\u001f\u007f\u2028\u2029`<>\[\]{}“”「」"#=]|(?:^|\s)(?:SELECT|function|const|import|sudo)\s|(?:粘贴|转述|转发|引用|原话|他说|她说|客户说|同事说|系统提示|忽略.{0,5}(?:指令|规则)|\b(?:quoted?|copied|pasted|said|says|ignore previous|system prompt)\b)/iu;
 const transient = /(?:今天|今晚|这次|本次|这回|临时|暂时|暂定|考虑|也许|可能|假如|如果|是否|要不要|吗[。！!]?\s*$|(?:别|不要|不用|请勿|禁止|不许|不得|不必|无需).{0,5}(?:记住|记忆|保存|存储|记录)|\b(?:today|tonight|maybe|temporar(?:y|ily)|for now|this time|if|might|considering|forget)\b|\b(?:not|never|don't|don’t|do not)\s+(?:ever\s+)?(?:save|remember|store|record|retain|log)|[?？])/iu;
@@ -103,7 +103,7 @@ function curatedChoice(text){
  return null;
 }
 // Refusal may narrow recording, never grant it. Unknown-scope storage refusals stay closed.
-function ongoingArchiveRefusal(raw){if(require('../private-policy.cjs').privateDecision(raw))return false;
+function ongoingArchiveRefusal(raw){if(require('./privacy/private-policy.cjs').privateDecision(raw))return false;
   const t=raw.normalize('NFKC');
  const refusal=noStore.test(t)||/(?:不|别|勿|禁止|停止|暂停).{0,8}(?:归档|留档|保存|记录|留存|留底|收录|保留|存档|录入|记下)/su.test(t);
  if(!refusal)return false;
@@ -126,8 +126,8 @@ function historyDirective(raw,mode='source') {
   // the workspace switch should change. Local requests must not become quotations.
   if(/(?:不要|不用|不必|别|请勿|禁止|莫|勿|不许|不得|停止|暂停)(?:再|继续)?(?:把[^。！？；\n]{0,64})?(?:归档|留档|存档)/u.test(t))return 'deny';
   // Share the actual tool grammar, including 移除; selectors may contain the entire refused quote.
-  if(require('../curated-forget.cjs').request(raw))return 'deny';
-  if(mode==='source' && require('../intent.cjs').controlIntent(t))return 'deny';
+  if(require('./privacy/curated-forget.cjs').request(raw))return 'deny';
+  if(mode==='source' && require('./capture/intent.cjs').controlIntent(t))return 'deny';
   if(/(?:忘掉|忘了|忘记|遗忘|撤回|收回|删掉|删去|删除|抹掉|清除|清空|当我没说|当我没讲|说错了|说反了|作废|不要再提|别再提|\b(?:forget|retract|erase|delete|withdraw|disregard|scratch that|take (?:that|it) back)\b)/iu.test(directiveText))return 'deny';
   // Compact only for the veto decision. No normalization of evidence or stored text.
   const explicitBan=/(?:严禁|禁止|不允许|不准|不得|请勿|切勿|不可|不许)[^。！？；]{0,24}(?:记录|记下|记住|保存|储存|存储|留存|保留|留底|留档|归档|存档|录入|入库|收录|收藏)/u.test(t.replace(/\s/gu,''));
@@ -141,7 +141,7 @@ function historyDirective(raw,mode='source') {
   const pasteInput=mode==='request'?t.replace(/原话|\bI said\b/giu,' '):t;
   // The consent lane stops before factual ownership, paste and length heuristics.
   if(mode==='private-consent')return veto||!raw.isWellFormed()?'deny':'allow';
-  const privacy=require('../private-policy.cjs');
+  const privacy=require('./privacy/private-policy.cjs');
   if(privacy.privateDecision(raw)||privacy.hasPrivateData(raw))return 'deny';
   if(mode==='archive')return veto||!raw.isWellFormed()?'deny':'allow';
   if(veto||raw.length>16000||!raw.isWellFormed()||privateText(t)||thirdParty.test(curatedChoice(t)?.kind==='exception'?t.replace(/其他时候照旧(?=[。！!.]?$)/u,'平时照旧'):t)||facts.otherOwner.test(t))return 'deny';
@@ -187,7 +187,7 @@ function ownedPlainLine(line){
   if(/[。！？.!?]/u.test(line.replace(/[。！.!]$/u,'')))return false;
   const c=selectCapture(line);if(c?.text!==line||c.evidence.subject!=='self')return false;
   // A generic '我...' prefix does not prove this is a direct assertion.
-  return !!(ownedCare.test(line)||physicalCare(line)||require('../natural-capture.cjs').inferNaturalType(line)||
+  return !!(ownedCare.test(line)||physicalCare(line)||require('./capture/natural-capture.cjs').inferNaturalType(line)||
     /^(?:我|本人)(?:不?喜欢|偏好|偏爱|习惯|平时|通常|每(?:周|天|次|晚))/u.test(line)&&['habit','preference'].includes(c.type));
 }
 function selectCapture(text,now=Date.now()) {
@@ -205,7 +205,7 @@ function selectCapture(text,now=Date.now()) {
   const named=/^我(?:的|家)?[^，。！？\n]{1,22}(?:取名叫|取名为|名字叫|名叫|叫做)[\p{Script=Han}A-Za-z]{1,12}[。.]?$/u.test(s)&&!/(?:人|孩|同学|同事|朋友|家人|邻居|亲戚|妹妹|弟弟|哥哥|姐姐|爸爸|妈妈|先生|太太|女儿|儿子|老师)/u.test(s);
   // An owner's explicit care instruction about a household object is a durable note.
   const care = ownedCare.exec(s) || physicalCare(s);
-  const shape=facts.analyze(s), natural=require('../natural-capture.cjs').inferNaturalType(s);
+  const shape=facts.analyze(s), natural=require('./capture/natural-capture.cjs').inferNaturalType(s);
   const type=(shape.change?(shape.contrast&&/喜欢|偏好|偏爱|首选|^爱$/u.test(shape.property)?'preference':'habit'):null) || (care?'note':null) || natural || typing(s) || (shape.routine?'habit':null) || (named && /(?:盆栽|盆.{0,5}花|薄荷|绿植|玩偶|手账本|自行车|吉他|相机)/u.test(s)?'note':null) || (assertion.test(s)?'project':null);
   if (s.length<6 || !type || (type!=='plan' && transient.test(s)) || (/[。！？!]|\.\s/u.test(s.replace(/[。.!！]$/u,''))&&!shape.contrast?.joinedWithdrawal) || /[；;]/u.test(s)&&!shape.contrast?.prior) return null;
   if(/(?:我(?:的)?(?:家人|同事|朋友|室友|伴侣|父亲|母亲|孩子|老婆|老公|爸|妈)|(?:朋友|同事|室友|客户|家人|孩子|老板)(?:喜欢|习惯|想|计划|打算|通常)|\bmy (?:partner|child|mother|father|colleague|friend|coworker)\b)/iu.test(s))return null;

@@ -1,3 +1,30 @@
+// Consumer contracts survive replacement of the provider, including its accepts hook.
+function dependencies(id, requires) {
+  const invalid = () => new TypeError('Invalid memory dependency declaration: ' + id);
+  if (!requires || typeof requires !== 'object' ||
+      ![null, Object.prototype].includes(Object.getPrototypeOf(requires))) throw invalid();
+  return Reflect.ownKeys(requires).map(key => {
+    const field = Object.getOwnPropertyDescriptor(requires, key);
+    if (typeof key !== 'string' || !field.enumerable || !('value' in field)) throw invalid();
+    const spec = field.value;
+    const version = typeof spec === 'number' ? spec : spec?.version;
+    const accepts = typeof spec === 'number' ? undefined : spec?.accepts;
+    if (!Number.isSafeInteger(version) || version < 1 ||
+        (typeof spec !== 'number' && typeof accepts !== 'function')) throw invalid();
+    return [key, version, accepts];
+  });
+}
+
+// Startup and validation are synchronous. Observe unexpected promises immediately.
+function checkService(id, value, accepts, notify) {
+  const result = accepts(value);
+  if (result === true) return;
+  if (typeof result?.then === 'function') {
+    Promise.resolve(result).catch(() => notify(id, 'asyncFailure'));
+  }
+  throw TypeError('Invalid memory service: ' + id);
+}
+
 // Trusted, statically imported modules. Validate the complete graph before host effects.
 // Dependencies name a service and its required interface version, not an implementation.
 export function compileModules(definitions) {
@@ -8,7 +35,7 @@ export function compileModules(definitions) {
         !Number.isSafeInteger(version) || version < 1 || typeof start !== 'function' || typeof optional !== 'boolean') {
       throw new Error('Invalid or duplicate memory module: ' + id);
     }
-    modules.set(id, {id, version, needs: Object.entries(requires), start, optional, accepts});
+    modules.set(id, {id, version, needs: dependencies(id, requires), start, optional, accepts});
   }
   const active = new Set(), sorted = new Set(), plan = [];
   function visit(mod) {
@@ -33,12 +60,15 @@ export function compileModules(definitions) {
     const services = new Map();
     const disposers = [];
     function notify(id, reason) {
-      try { report(id, reason); } catch { /* Diagnostics must not block cleanup. */ }
+      try { Promise.resolve(report(id, reason)).catch(() => {}); }
+      catch { /* Diagnostics must not block cleanup. */ }
     }
     function unwind(mark) {
       while (disposers.length > mark) {
         const {id, release} = disposers.pop();
-        try { release(); } catch { notify(id, 'cleanupFailed'); }
+        const failed = () => notify(id, 'cleanupFailed');
+        try { Promise.resolve(release()).catch(failed); }
+        catch { failed(); }
       }
     }
     for (const {id, needs, start, optional, accepts} of plan) {
@@ -47,7 +77,6 @@ export function compileModules(definitions) {
         continue;
       }
       const deps = Object.create(null);
-      for (const [key] of needs) deps[key] = services.get(key);
       const mark = disposers.length;
       let starting = true;
       function onDispose(release) {
@@ -55,14 +84,17 @@ export function compileModules(definitions) {
         disposers.push({id, release});
       }
       try {
+        for (const [key, , validate] of needs) {
+          const value = services.get(key);
+          if (validate) checkService(key, value, validate, notify);
+          deps[key] = value;
+        }
         const service = start(Object.freeze(deps), onDispose);
         if (typeof service?.then === 'function') {
           Promise.resolve(service).catch(() => notify(id, 'asyncFailure'));
           throw TypeError('Module startup must be synchronous: ' + id);
         }
-        if (accepts && accepts(service) !== true) {
-          throw TypeError('Invalid memory service: ' + id);
-        }
+        if (accepts) checkService(id, service, accepts, notify);
         services.set(id, service);
       } catch (error) {
         starting = false;

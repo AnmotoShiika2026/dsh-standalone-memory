@@ -28,7 +28,7 @@ function captureItems(raw,sessionId,seq){
       return [cited({...shape,text:raw,summary:raw,keywords:[],materialSwitch:sw[1],replace:false},0)];
   }
   // Only a complete native append may introduce the scoped preference.
-  const preference=require('../scoped-preference.cjs').item(raw,now);
+  const preference=require('./recall/scoped-preference.cjs').item(raw,now);
   if(preference && !captureFrame.test(raw) && !facts.nonassertion.test(raw))return [cited(preference,0)];
   function legacy(){
     const c=selectCapture(raw,now);if(!c)return [];
@@ -71,7 +71,7 @@ function captureItems(raw,sessionId,seq){
   function take(end){
     const span=raw.slice(start,end),line=span.trim(),c=selectCapture(line,now);
     if(!c||c.text!==line)return false;
-    const f=facts.analyze(line),natural=require('../natural-capture.cjs').inferNaturalType(line);
+    const f=facts.analyze(line),natural=require('./capture/natural-capture.cjs').inferNaturalType(line);
     // A complete self-owned assertion that passed standalone selection need not
     // match a second, narrower grammar to accompany another assertion. Do not
     // extend that fallback to clauses with internal frames or shared ownership.
@@ -135,7 +135,7 @@ function captureTurn(db,raw,{sessionId,seq,eventMs,messageId,zone},quoteTrial=fa
   const d=historyDirective(raw);
   if(d==='retract'){db.observeHistory(sessionId,seq,raw,false);return [];}
   if(d!=='allow')return [];
-  const f=require('../future-choice.cjs');
+  const f=require('./capture/future-choice.cjs');
   const native=messageId===undefined?undefined:{messageId,time:eventMs};
   if(f.future(raw))return db.saveFutureTurn(sessionId,seq,raw,eventMs,zone,native);
   const items=captureItems(raw,sessionId,seq);
@@ -223,7 +223,7 @@ function shadowCapture(raw, source, advise, frameTrial=false) {
   const excluded = {status:'excluded'};
   if (!source || typeof source.sessionId !== 'string' || !source.sessionId || source.sessionId.length > 512 ||
       !Number.isSafeInteger(source.seq) || source.seq < 0 || !Number.isSafeInteger(source.eventMs) || source.eventMs <= 0 ||
-      historyDirective(raw) !== 'allow' || require('../future-choice.cjs').future(raw)) return excluded;
+      historyDirective(raw) !== 'allow' || require('./capture/future-choice.cjs').future(raw)) return excluded;
   const {sessionId, seq, eventMs} = source;
   const {randomUUID, createHash} = require('node:crypto');
   const legacy = captureItems(raw, sessionId, seq).map(({type,text,source:s}) => ({

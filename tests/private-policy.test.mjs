@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import rules from '../private-policy.cjs';
+import rules from '../modules/privacy/private-policy.cjs';
 
 test('named sensitive values are withheld but ordinary long numeric identifiers are not',()=>{
  for(const text of ['我的护照号是E12345678。','我家的地址是测试市样例区杉木大道100号。','银行卡号：1234567890123456','身份证号：12345620000101123X','我的邮箱是 demo@example.test。','我刚被确诊样例病。']) assert.equal(rules.hasPrivateData(text),true,text);

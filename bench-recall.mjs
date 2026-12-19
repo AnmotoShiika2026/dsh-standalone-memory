@@ -1,11 +1,11 @@
-// Offline synthetic plugin-path ranking benchmark. Node >=22; no writes except this source.
+// Offline registerSemantic component benchmark. The SQL probe uses a temporary database.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {registerSemantic} from './semantic-host.mjs';
-import engine from './semantic.cjs';
+import {registerSemantic} from './modules/vectors/semantic-host.mjs';
+import engine from './modules/vectors/semantic.cjs';
 import core from './core.cjs';
 
 const setupStart = performance.now();
@@ -47,6 +47,7 @@ console.log('fixtureSetupMs',+(performance.now()-setupStart).toFixed(2));
 const check = await engine.semanticSelfCheck();
 console.log('coldModelSelfCheck',check);
 assert.equal(check.ok,true,'Builtin semantic ranking not measured: resource self-check failed (no fallback)');
+console.log('assetEvidence', JSON.stringify({model:check.model, dimension:check.dimension, verifiedBytes:check.verifiedBytes}));
 
 // Fake host/store only, real registerSemantic, native request binding and verifySemantic.
 function harness(items, rank, candidateProvider = (ids,n)=>ids.reverse().slice(0,n)) {

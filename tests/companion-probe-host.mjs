@@ -8,7 +8,7 @@ export function host(apply, cwd, options = {}) {
     settings: { configure() {} }, profileContext: { name: profile, dir: cwd },
     sessionPersistence: {
       identity: Symbol(),
-      stat(id) { const s = sessions.get(id); return { header: s.header, revision: String(s.seq) }; },
+      stat(id) { const s = sessions.get(id); return { header: s.header, revision: String(s.seq), formatStatus: 'current' }; },
       open(id, access) {
         const s = sessions.get(id);
         if (access !== 'read') throw Error();
@@ -19,6 +19,7 @@ export function host(apply, cwd, options = {}) {
   };
   const ctx = {
     sessions, get: key => services[key], logger: { warn() { warnings++; } },
+    effect(setup) { this.cleanup = setup(); },
     on(key, fn) { if (!hooks.has(key)) hooks.set(key, []); hooks.get(key).push(fn); },
     tools: { register(t) { tools.set(t.name, t); } },
     systemPrompt: { context(section) { sections.push(section); } },

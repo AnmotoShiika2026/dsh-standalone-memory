@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createOllama,validOllamaModel} from '../ollama-provider.mjs';
-import {createEmbeddingRank,validateEmbeddingConfig} from '../embedding-provider.mjs';
+import {createOllama,validOllamaModel} from '../modules/vectors/ollama-provider.mjs';
+import {createEmbeddingRank,validateEmbeddingConfig} from '../modules/vectors/embedding-provider.mjs';
 const model='bge-m3',cfg={provider:'ollama',model};
 const tag={name:model+':latest',model:model+':latest',size:123,digest:'a'.repeat(64),details:{format:'gguf'}};
 const show={details:{format:'gguf'},capabilities:['embedding'],model_info:{'general.architecture':'bert','bert.embedding_length':1024}};

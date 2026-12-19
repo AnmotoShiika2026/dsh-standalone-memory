@@ -103,16 +103,16 @@ function scoreRecall(query,hits,now) {
   for(const hit of hits.slice(0,20)) {
     if (!hit || typeof hit.id!=='string' || !hit.id || seen.has(hit.id) || typeof hit.summary!=='string'||hit.summary.length>240||secret.test(hit.summary)||pasted.test(hit.summary)) continue;
     // Indexed scoped statements must pass the topic-bound ambiguity check above.
-    const sp=require('../scoped-preference.cjs'), scoped=sp.frame(hit.summary);
+    const sp=require('./recall/scoped-preference.cjs'), scoped=sp.frame(hit.summary);
     if(scoped && sp.question(query)!==scoped.topic)continue;
     const choice=curatedChoice(hit.summary);
     if(choice?.kind==='trip'&&!query.includes(choice.scope))continue;
     if(choice?.kind==='exception'&&(!query.includes(choice.scope)||!/(?:这次|本次|那次|上次)/u.test(query)))continue;
-    if(asksNonInstrument){const f=require('../value-frame.cjs').conditioned(hit.summary);if(f?.value&&!/(?:分钟|小时|秒钟|天|周|月|年|时间|工夫|功夫)$/u.test(f.value))continue;}
+    if(asksNonInstrument){const f=require('./capture/value-frame.cjs').conditioned(hit.summary);if(f?.value&&!/(?:分钟|小时|秒钟|天|周|月|年|时间|工夫|功夫)$/u.test(f.value))continue;}
     if(physical&&!/(?:放|收|存|整理|归置).*(?:哪|何处)/u.test(query)&&['habit','preference'].includes(hit.type))continue;
     if(placement){const f=/^我([\p{Script=Han}]{0,28}?)(?:通常|平时|一般|习惯|总是)(?:把|将)([\p{Script=Han}]{1,24}?)(?:放|收|存)(?:在|到)([\p{Script=Han}]{1,32})[。！!.]?$/u.exec(hit.summary);if(!f||(placement[1]&&f[1]!==placement[1])||f[2]!==placement[2]||hit.placementOwner!==hit.id)continue;}
     if(hit.type==='habit'&&literalRoutine(query,hit.summary)===false)continue;
-    if(['habit','preference'].includes(hit.type)&&require('../value-frame.cjs').wrongActivity(query,hit.summary))continue;
+    if(['habit','preference'].includes(hit.type)&&require('./capture/value-frame.cjs').wrongActivity(query,hit.summary))continue;
     if(frequency && (hit.type!=='habit'||periodicActivity(hit.summary)!==frequency))continue;
     if(!facts.compatible(frequency||query,hit.summary)||historyDirective(hit.summary)!=='allow'||facts.nonassertion.test(hit.summary)||hit.state==='superseded'||(hit.expires && hit.expires<=now))continue;
     const care = ownedCare.exec(hit.summary);
@@ -147,7 +147,7 @@ function scoreRecall(query,hits,now) {
     // An alias may be incidental: preserve independent literal/domain evidence.
     if(aliases.length && !equivalent.length && !strong && !anchored)continue;
     const revision=['habit','preference'].includes(kind)?facts.analyze(hit.summary):null;
-    if (!(kind==='habit'&&literalRoutine(query,hit.summary)) && !facetMatch && !strong && !anchored && shared.length<2 && !(daily&&equivalent.length) && !(kind==='habit'&&require('../value-frame.cjs').asksDefault(query,hit.summary)) && !require('../value-frame.cjs').asksRevision(query,revision?.contrast) && !(['habit','preference'].includes(kind) && facts.scopedHabitMatch(query,hit.summary))) continue;
+    if (!(kind==='habit'&&literalRoutine(query,hit.summary)) && !facetMatch && !strong && !anchored && shared.length<2 && !(daily&&equivalent.length) && !(kind==='habit'&&require('./capture/value-frame.cjs').asksDefault(query,hit.summary)) && !require('./capture/value-frame.cjs').asksRevision(query,revision?.contrast) && !(['habit','preference'].includes(kind) && facts.scopedHabitMatch(query,hit.summary))) continue;
     // The immutable source may itself quote the retired choice. For a fully
     // parsed correction expose only the exact new-choice span; manual read
     // still returns both halves and the predecessor link.
@@ -213,7 +213,7 @@ function selfOnlyActivity(query){
 function recallAutomatic(db,query,now=Date.now(),resolve) {
   // A prohibition in the actual user request is a veto, never a search term.
   if(typeof query!=='string'||/(?:不(?:要|用|许|必)?|别|禁止|无需)(?:再)?(?:参考|参照|查询|查阅|检索|调取|使用|用到|依据|结合|考虑)(?:我|本人|个人|以往|以前|历史|任何|记忆|记录)/u.test(query.normalize('NFKC').replace(/\s/gu,'')))return [];
-  const pref=require('../scoped-preference.cjs'), topic=pref.question(query);
+  const pref=require('./recall/scoped-preference.cjs'), topic=pref.question(query);
   if(topic){
     if(historyDirective(query,'request')!=='allow')return [];
     return pref.recall(db,topic,now,resolve);
@@ -243,7 +243,7 @@ function recallAutomatic(db,query,now=Date.now(),resolve) {
     return exact.length===1?exact:[];
   }
   const pair=contrastPair(db,query,now);if(pair!==null)return pair;
-  const vf=require('../value-frame.cjs');let q=vf.instrumentQuestion(query)||vf.focusedInstrument(query);
+  const vf=require('./capture/value-frame.cjs');let q=vf.instrumentQuestion(query)||vf.focusedInstrument(query);
   if(!q&&query.includes('我')&&/(?:用|拿)(?:什么|哪样|哪种工具)[？?]?$/u.test(query)&&/(?:碰上|遇到|遇上|到了|赶上|要是|如果|处于|每逢|时)/u.test(query.replace(/平时|通常|一般/gu,''))){
     const bound=new Map();for(const h of baselineOrder(routes)){if(typeof h.summary!=='string')continue;const f=vf.conditioned(h.summary);if(!f||!vf.anchoredUse(query,f))continue;bound.set(JSON.stringify([f.condition,f.activity]),{condition:f.condition,activity:f.activity,valid:true});}
     if(!bound.size){const hits=baselineOrder(routes).filter(h=>h.type==='habit'&&literalRoutine(query,h.summary));return selectRecall(routes.query,hits,now);}if(bound.size!==1)return [];q=bound.values().next().value;

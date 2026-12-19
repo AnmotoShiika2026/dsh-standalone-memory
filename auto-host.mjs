@@ -1,7 +1,7 @@
-import {nativeUserText,timeSnapshot} from './native-user.mjs';
-import {loadedSession} from './host-adapter.mjs';
-import {registerAutomaticCapture} from './auto-capture-host.mjs';
-import {registerAutomaticRecall} from './auto-recall-host.mjs';
+import {nativeUserText,timeSnapshot} from './modules/host/native-user.mjs';
+import {loadedSession} from './modules/host/host-adapter.mjs';
+import {registerAutomaticCapture} from './modules/capture/auto-capture-host.mjs';
+import {registerAutomaticRecall} from './modules/recall/auto-recall-host.mjs';
 // Exact native envelope observed in headless: runtime-context, tool and scheduler messages are not user input.
 function userText(m){
  const raw=nativeUserText(m);return raw!==null&&raw.length<=16000&&!/<(?:system-reminder|untrusted-memory)|\[model changed:|^Agent .* sent a message:/i.test(raw)?raw:null;

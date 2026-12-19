@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createConsole} from '../console-host.mjs';
-import {catalogCache} from '../catalog-cache.mjs';
+import {createConsole} from '../modules/console/console-host.mjs';
+import {catalogCache} from '../modules/console/catalog-cache.mjs';
 const id='a'.repeat(64);
 test('corruption, expiry, capacity and linked paths return no cache',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'catalog-bounds-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

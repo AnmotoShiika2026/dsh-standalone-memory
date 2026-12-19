@@ -23,7 +23,7 @@
 
 已有 DSH 即可使用。下载发行页中的 `.tgz` 附件，保留压缩格式。升级前请先查看[旧资料和回退说明](UPGRADE-CONSENT.md)。
 
-### Windows PowerShell
+### Windows PowerShell（已发布的 1.0.0 附件）
 
 把 `$pkg` 改成实际下载路径，把 `$profileName` 改成要安装的配置名。以下命令先校验 1.0.0 的 SHA-256，再离线安装并列出版本。
 
@@ -66,6 +66,8 @@ dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 [日常细节回忆](docs/everyday-memory.md) · [按主题浏览](docs/TOPIC-BROWSE.md) · [分角色回查示例](docs/QUICKSTART.md)
 
 ## 设置与资料管理
+
+以下为已发布版本的功能说明。此仓库的 1.1.0 源码与下载附件不是同一制品；在 DSH RC4 上，管理通道遇到未核验的所有者身份时保持关闭。看不到面板时，按[离线排查步骤](docs/host-compatibility.md#无面板时)核对独立解包副本。
 
 打开 **设置 → 原话记忆**。主页显示面板版本。修改常规设置后，点击「保存更改」，确认「已保存并读回」，再重启对应的 DSH 实例。若读回失败，请先重新读取。
 
@@ -121,7 +123,7 @@ dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 
 关闭归档会保留已有资料。删除插件记录不会清除 DSH 自身的会话日志、系统备份或 SQLite 残留。
 
-## 1.0.0 的模块化改动
+## 模块与维护入口
 
 插件由 Node.js 运行，使用 JavaScript 直接接入 DSH 的工具、会话事件和设置接口。安装使用无需 Java 或 Python。仓库里的 Python 脚本用于部分测试和验收。
 
@@ -135,7 +137,7 @@ dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 
 **[阅读模块开发指南，运行替换和回退示例](docs/modular-architecture.md)**
 
-## 实测范围
+## 已发布的 1.0.0：实测范围
 
 2026-12-16，Windows，DSH `0.3.0-rc.3`，Node.js `24.22.3`。在独立 headless 配置中实装 1.0.0，使用合成对话和本地脚本模型验证了工具注册、原话写入、跨进程召回、来源核验、重启回读、卸载和重装。
 

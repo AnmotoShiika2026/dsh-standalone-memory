@@ -1,31 +1,80 @@
 import fs from 'node:fs';
+import {types} from 'node:util';
 import path from 'node:path';
-import os from 'node:os';
+import {dataHome} from './host/data-home.cjs';
 import { createHash } from 'node:crypto';
 import core from '../core.cjs';
-import {loadedSession, profileName, isLoadedSession} from '../host-adapter.mjs';
+import {observeCapability} from './host/diagnostics.mjs';
+import {hostActive, loadedSession, storageIdentity, storageProfile} from './host/host-adapter.mjs';
+import {asyncResult} from './host/capability.mjs';
 export const name = 'dsh-standalone-memory';
 
-function context(ctx,exec,verifiedConsoleSession){
-  const session=verifiedConsoleSession??(exec?.agent?.id && loadedSession(ctx,exec.agent.id));
-  if(!session||typeof session.id!=='string'||!session.id.trim()||session.id.length>512||session.id!==exec.agent.id||session.header?.id!==session.id||!path.isAbsolute(session.header?.cwd??'')) throw Error('A session with an absolute initial workspace is required.');
-  // Deliberately pin to the creation workspace (never process.cwd or tool arguments).
-  const project=fs.realpathSync.native(session.header.cwd);
-  // A shared DSH_HOME can host multiple profiles. Legacy unscoped DBs are intentionally not adopted.
-  const home=process.env.DSH_HOME||path.join(os.homedir(),'.dsh');
-  if(!path.isAbsolute(home)) throw Error('DSH_HOME must be absolute.');
-  const profile=profileName(ctx);
-  if(typeof profile!=='string'||!profile.trim())throw Error('A host profile identity is required.');
-  const token=createHash('sha256').update(JSON.stringify([profile,project])).digest('hex');
-  return {session,project,dir:path.join(home,'data',name),token};
-}
-
 export function storeServices(ctx, config, consoleScope, pagedProjection) {
-  const openStore=c=>new core.Store(path.join(c.dir,c.token+'.sqlite'),c.project,{sessionId:config.sessionIsolation===true?c.session.id:null,actorId:c.session.id,globalIsolation:config.sessionIsolation===true,pagedProjection:pagedProjection===true});
+  const home = dataHome();
+  const owner = storageProfile(ctx);
+  const globalIsolation = config.sessionIsolation === true;
+  const identities = new WeakMap();
+  let observedActivity = false;
+  function refuse() {
+    observeCapability(ctx, 'storage', 'rejected', 'operation');
+    throw Object.assign(Error('Storage scope unavailable'), {code:'host_storage_rejected'});
+  }
+  // Management is reserved for verified imports and explicit workspace actions.
+  // Loaded sessions and directory grants cannot substitute for one another.
+  function context(session, mode = 'loaded') {
+    let id, cwd, born, project, cold;
+    const selected = mode === 'selected', management = mode === 'management';
+    function authorized() {
+      const owns = selected && consoleScope.directory.owns(session);
+      if (asyncResult(owns) || typeof owns !== 'boolean') return false;
+      if (cold === undefined) cold = owns;
+      if (owns !== cold) return false;
+      if (management || cold) return true;
+      const loaded = loadedSession(ctx, id);
+      return !asyncResult(loaded) && loaded === session;
+    }
+    function check(delivery = false) {
+      try {
+        if (!authorized()) return false;
+        const profile = storageProfile(ctx), now = storageIdentity(session);
+        // A service lookup can synchronously dispose its own host.
+        const activity = hostActive(ctx);
+        if (activity.active === true) observedActivity = true;
+        else if (observedActivity || activity.state !== 'missing') return false;
+        return now.id === id && now.cwd === cwd && now.born === born && profile.name === owner.name &&
+          profile.dir === owner.dir && profile.home === owner.home && dataHome() === home &&
+          (config.sessionIsolation === true) === globalIsolation && (!delivery || fs.realpathSync.native(cwd) === project);
+      } catch { return false; }
+    }
+    try {
+      if (!selected && !management && mode !== 'loaded') throw Error();
+      ({id, cwd, born} = storageIdentity(session));
+      if (!path.isAbsolute(cwd) || !path.isAbsolute(home) || !authorized()) throw Error();
+      project = fs.realpathSync.native(cwd);
+    } catch { return refuse(); }
+    if (!check()) return refuse();
+    const prior = identities.get(session);
+    if (prior && (prior.id !== id || prior.cwd !== cwd || prior.born !== born || prior.project !== project || prior.cold !== cold)) return refuse();
+    if (!prior) identities.set(session, {id, cwd, born, project, cold});
+    const token = createHash('sha256').update(JSON.stringify([owner.name,project])).digest('hex');
+    return {id, project, dir:path.join(home,'data',name), token, check};
+  }
+  function openStore(c) {
+    let db;
+    try {
+      db = new core.Store(path.join(c.dir,c.token+'.sqlite'), c.project, {
+        sessionId:globalIsolation ? c.id : null, actorId:c.id, globalIsolation, pagedProjection:pagedProjection === true,
+      });
+    } catch (error) {
+      const unsupported = error?.code === 'storage_format_future';
+      observeCapability(ctx, 'storage', unsupported ? 'unsupported' : 'unavailable', 'operation');
+      throw error;
+    }
+    observeCapability(ctx, 'storage', 'available', 'operation');
+    return db;
+  }
   function withStore(s, write, fn) {
-    const cold = consoleScope.directory.owns(s);
-    if (!s || (!cold && !isLoadedSession(ctx, s))) throw Error('A current host session is required.');
-    const c = context(ctx, {agent: {id: s.id}}, cold ? s : undefined);
+    const c = context(s, 'selected');
     if (!write) {
       try { fs.statSync(path.join(c.dir, c.token + '.sqlite')); }
       catch (e) { if (e?.code === 'ENOENT') return undefined; throw e; }
@@ -36,9 +85,13 @@ export function storeServices(ctx, config, consoleScope, pagedProjection) {
     let pending = false;
     try {
       const result = fn(db);
-      if (!(result instanceof Promise)) return result;
-      const value = result.then(data => {
-        if (config.sessionIsolation !== true && db.isolated !== db.sessionSelected(s.id)) {
+      if (!types.isPromise(result)) {
+        if (asyncResult(result) || !c.check()) return refuse();
+        return result;
+      }
+      const value = Promise.prototype.then.call(result, data => {
+        if (!c.check(true)) return refuse();
+        if (!globalIsolation && db.isolated !== db.sessionSelected(c.id)) {
           throw Error('Session isolation changed.');
         }
         return data;

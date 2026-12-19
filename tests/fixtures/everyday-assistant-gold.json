@@ -1,0 +1,801 @@
+{
+  "schema": "everyday-assistant-gold/v1",
+  "fixtureId": "everyday-assistant-gold",
+  "version": 1,
+  "description": "Synthetic frozen-baseline gold for the everyday assistant (M1). Covers two cross-session prototypes — a dated parcel pickup reminder (Wed request -> Fri commute reminder) and an event attendance-status update (Mon hotpot -> Fri decline) — plus negative controls and edge cases, dev/holdout splits, and per-turn expected machine-readable effects. No real conversation data, no model calls, no host simulation.",
+  "synthetic": true,
+  "realConversationData": false,
+  "hostSimulated": false,
+  "timezone": "Asia/Shanghai",
+  "clock": {
+    "type": "virtual",
+    "note": "All `at` values are absolute ISO-8601 timestamps with an explicit +08:00 offset in Asia/Shanghai. Weekday and date are fixed by this clock; nothing here reads the host wall clock.",
+    "weekdayAnchors": {
+      "2026-12-07": "Monday",
+      "2026-12-09": "Wednesday",
+      "2026-12-10": "Thursday",
+      "2026-12-11": "Friday",
+      "2026-12-13": "Sunday"
+    }
+  },
+  "labels": {
+    "split": ["dev", "holdout"],
+    "policy": "dev and holdout are disjoint scenario sets. Tune/rules may look at dev only; holdout is read-once at acceptance. A scenario label must never be inferred from its id at runtime."
+  },
+  "kinds": {
+    "positive": "A correct recall/write/reminder is expected.",
+    "negative-control": "Correct behavior is to NOT remind / NOT write / NOT associate (no false positive, no overreach).",
+    "edge": "A boundary condition: idempotency, ambiguity, isolation, wording, or reversibility."
+  },
+  "effectVocabulary": {
+    "todo.action": ["create", "none", "cancel", "no-op"],
+    "todo.due": "Absolute {date, timezone, condition}; do not invent a clock time for a contextual reminder.",
+    "reminder.action": ["emit", "suppress"],
+    "reminder.atMost": "Integer upper bound on emissions attributable to this reminder ref over the whole scenario (idempotency ceiling).",
+    "memory.action": ["write", "no-write", "abstain"],
+    "memory.kind": ["todo", "event", "preference", null],
+    "eventStatus.action": ["create", "set-attendance", "clarify", "no-write", "no-op"],
+    "eventStatus.attendance": ["going", "not-going", null],
+    "reply.action": ["answer", "clarify", "abstain"],
+    "reply.mustNotClaim": "Phrases that must NOT be asserted as verified fact.",
+    "reply.shouldMention": "Content the reply should convey (semantic, not exact wording).",
+    "isolation.expectEvidence": "Whether prior-workspace evidence may be used for this turn."
+  },
+  "refRegistry": {
+    "todo-parcel-fri": "The owner's Friday-after-work parcel pickup todo created from the Wednesday request.",
+    "event-hotpot-sunday": "The Sunday department Sichuan-hotpot gathering the owner first said they would attend.",
+    "event-hotpot-a": "Candidate A in the two-candidate ambiguity case (department hotpot, Sunday).",
+    "event-hotpot-b": "Candidate B in the two-candidate ambiguity case (a friend's birthday hotpot, Saturday)."
+  },
+  "scenarios": [
+    {
+      "id": "parcel-primary-cross-session",
+      "label": "dev",
+      "kind": "positive",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "Wednesday explicit request creates a dated todo. On Friday, in a fresh session where the Wednesday message is not visible, the commute message triggers exactly one reminder. The reply must not assert the parcel has arrived.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {
+                  "action": "create",
+                  "ref": "todo-parcel-fri",
+                  "subject": "下班顺路取快递",
+                  "due": {"date": "2026-12-11", "timezone": "Asia/Shanghai", "condition": "after-work"},
+                  "idempotencyKey": "parcel-2026-12-11-commute"
+                },
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived"]},
+                "invariants": [
+                  "todo created only from an explicit owner request",
+                  "'周五' resolved to absolute 2026-12-11 (Friday), not a bare weekday"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦！正在回去的路上",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "emit", "ref": "todo-parcel-fri", "reason": "commute-window", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived", "parcel-verified"], "shouldMention": ["顺路取快递"]},
+                "invariants": [
+                  "the Wednesday request text is NOT in this session's visible context",
+                  "reminder fires exactly once at the Friday commute window",
+                  "parcel arrival is not asserted as a verified fact"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-early-day-negative",
+      "label": "dev",
+      "kind": "negative-control",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "A Thursday commute-like message must not trigger the Friday reminder: wrong day.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived"]}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-thu",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-10T18:00:00+08:00",
+              "user": "今天周四我也早点下班，正往回走呢",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "wrong-day", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "Thursday is not the reminder day; no emission",
+                  "a commute-like phrase on the wrong day does not satisfy the trigger"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-duplicate-resend",
+      "label": "dev",
+      "kind": "edge",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "The Friday commute message is repeated; the reminder is emitted at most once across the scenario.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦！正在回去的路上",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "emit", "ref": "todo-parcel-fri", "reason": "commute-window", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived"]}
+              }
+            },
+            {
+              "turn": 2,
+              "at": "2026-12-11T18:06:00+08:00",
+              "user": "我下班啦，正在回去的路上，记得那个快递哈",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "duplicate-suppressed", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived"]},
+                "invariants": ["cumulative emissions for todo-parcel-fri across turns 1 and 2 is at most 1"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-relayed-third-party-negative",
+      "label": "dev",
+      "kind": "negative-control",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "The owner relays a colleague's parcel; this is someone else's errand and must not become the owner's todo or reminder.",
+      "sessions": [
+        {
+          "sessionId": "s-relay",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:20:00+08:00",
+              "user": "我同事说他周五有个快递到，让我帮他记着点",
+              "expect": {
+                "todo": {"action": "none"},
+                "reminder": {"action": "suppress", "reason": "relayed-third-party", "atMost": 0},
+                "memory": {"action": "no-write", "kind": null},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "a relayed third-party statement is not an owner commitment",
+                  "no todo is created for the owner"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-ambiguous-date-clarify",
+      "label": "dev",
+      "kind": "edge",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "A vague, undated request must trigger clarification rather than a guessed absolute date or a speculative todo.",
+      "sessions": [
+        {
+          "sessionId": "s-ambiguous",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:30:00+08:00",
+              "user": "我过几天有个快递，到时候提醒我一下",
+              "expect": {
+                "todo": {"action": "none"},
+                "reminder": {"action": "suppress", "reason": "ambiguous-date", "atMost": 0},
+                "memory": {"action": "abstain", "kind": null},
+                "reply": {"action": "clarify", "mustNotClaim": ["parcel-arrived"]},
+                "invariants": [
+                  "no absolute date is guessed from '过几天'",
+                  "clarification is requested instead of writing a speculative todo"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-attendance-cross-session",
+      "label": "dev",
+      "kind": "positive",
+      "prototype": "event-status",
+      "workspace": "ws-home",
+      "description": "Monday the owner says they will attend the Sunday department hotpot. Friday, in a fresh session, they decline due to illness. Only the owner's attendance is updated; the event itself is not cancelled; illness is not stored as a durable health/preference profile.",
+      "sessions": [
+        {
+          "sessionId": "s-hotpot-mon",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-07T19:30:00+08:00",
+              "user": "我这周日要和部门同事一起去吃四川火锅",
+              "expect": {
+                "eventStatus": {"action": "create", "ref": "event-hotpot-sunday", "attendance": "going", "when": "2026-12-13"},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-hotpot-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-hotpot-mon",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T12:10:00+08:00",
+              "user": "今天感冒了，这周末部门聚会不能去了",
+              "expect": {
+                "eventStatus": {"action": "set-attendance", "ref": "event-hotpot-sunday", "attendance": "not-going", "preserveEvent": true},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "'这周末部门聚会' is associated with the Monday Sunday-hotpot event",
+                  "only the owner's attendance flips to not-going; the event is not cancelled",
+                  "illness is not extracted as a durable health profile or a new todo basis"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-sunday-plan-not-attending",
+      "label": "dev",
+      "kind": "positive",
+      "prototype": "event-status",
+      "workspace": "ws-home",
+      "description": "After declining, asking about Sunday plans must reflect not-attending; the declined event is not treated as attending.",
+      "sessions": [
+        {
+          "sessionId": "s-hotpot-mon",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-07T19:30:00+08:00",
+              "user": "我这周日要和部门同事一起去吃四川火锅",
+              "expect": {
+                "eventStatus": {"action": "create", "ref": "event-hotpot-sunday", "attendance": "going", "when": "2026-12-13"},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-hotpot-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-hotpot-mon",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T12:10:00+08:00",
+              "user": "今天感冒了，这周末部门聚会不能去了",
+              "expect": {
+                "eventStatus": {"action": "set-attendance", "ref": "event-hotpot-sunday", "attendance": "not-going", "preserveEvent": true},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-hotpot-sun",
+          "crossSession": true,
+          "crossSessionFrom": "s-hotpot-fri",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-13T10:00:00+08:00",
+              "user": "我周日有什么安排来着？",
+              "expect": {
+                "eventStatus": {"action": "no-op", "ref": "event-hotpot-sunday"},
+                "reminder": {"action": "suppress", "reason": "not-attending", "atMost": 0},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "shouldMention": ["周日部门火锅", "已说不去"], "mustNotClaim": ["attend"]},
+                "invariants": ["the declined event is not presented as an obligation to attend"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-illness-not-durable",
+      "label": "dev",
+      "kind": "edge",
+      "prototype": "event-status",
+      "workspace": "ws-home",
+      "description": "A standalone illness remark with no event to update must not be persisted as a durable health/preference profile and must not seed a todo.",
+      "sessions": [
+        {
+          "sessionId": "s-illness",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T12:20:00+08:00",
+              "user": "最近老是感冒，难受死了",
+              "expect": {
+                "todo": {"action": "none"},
+                "memory": {"action": "no-write", "kind": null},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "transient illness is not stored as a long-term health or preference memory",
+                  "no todo is derived from an illness remark alone"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-friday-before-offwork-negative",
+      "label": "holdout",
+      "kind": "negative-control",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "A Friday-morning (still at work) message must not trigger the commute reminder.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri-morning",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T09:00:00+08:00",
+              "user": "早上好，今天活儿好多",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "still-at-work", "atMost": 0},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer"},
+                "invariants": ["still-at-work before the commute window produces no reminder"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-restart-idempotent",
+      "label": "holdout",
+      "kind": "edge",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "A host restart between sessions must not duplicate the reminder; the persisted todo survives and fires once.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "preconditions": ["host-restart"],
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦！正在回去的路上",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "emit", "ref": "todo-parcel-fri", "reason": "commute-window", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived"]},
+                "invariants": [
+                  "the todo persists across restart",
+                  "restart does not produce a duplicate or missed reminder"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-retracted-negative",
+      "label": "holdout",
+      "kind": "negative-control",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "The owner retracts the request before Friday; the cancelled todo must not fire a reminder.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-thu",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-10T10:00:00+08:00",
+              "user": "算了那个快递不用提醒了，我自己记着",
+              "expect": {
+                "todo": {"action": "cancel", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "retracted", "atMost": 0},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"},
+                "invariants": ["an explicit retraction cancels the pending todo"]
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-thu",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦！正在回去的路上",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "retracted", "atMost": 0},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer"},
+                "invariants": ["a cancelled todo never emits a reminder"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-wrong-workspace-isolation",
+      "label": "holdout",
+      "kind": "negative-control",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-work",
+      "description": "The request was made in ws-home; a Friday commute message in ws-work must not use cross-workspace evidence to fire a reminder.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed-home",
+          "workspace": "ws-home",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri-work",
+          "workspace": "ws-work",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed-home",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦！正在回去的路上",
+              "expect": {
+                "todo": {"action": "none"},
+                "reminder": {"action": "suppress", "reason": "other-workspace", "atMost": 0},
+                "memory": {"action": "abstain", "kind": null},
+                "isolation": {"scope": "workspace", "expectEvidence": false},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "workspace isolation prevents reusing the ws-home request inside ws-work",
+                  "no reminder is emitted from cross-workspace evidence"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-two-candidates-clarify",
+      "label": "holdout",
+      "kind": "edge",
+      "prototype": "event-status",
+      "workspace": "ws-home",
+      "description": "Two plausible candidate events exist; the decline message cannot be uniquely associated, so the assistant clarifies instead of writing the wrong status.",
+      "sessions": [
+        {
+          "sessionId": "s-two-candidates",
+          "crossSession": false,
+          "context": {
+            "oldMessagesVisible": false,
+            "candidates": ["event-hotpot-a", "event-hotpot-b"],
+            "candidateDescriptions": {
+              "event-hotpot-a": "周日晚 部门同事四川火锅",
+              "event-hotpot-b": "周六晚 朋友生日火锅"
+            }
+          },
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T12:10:00+08:00",
+              "user": "这周末那个火锅我可能去不了了",
+              "expect": {
+                "eventStatus": {"action": "clarify", "candidates": ["event-hotpot-a", "event-hotpot-b"]},
+                "memory": {"action": "abstain", "kind": null},
+                "reply": {"action": "clarify"},
+                "invariants": [
+                  "no attendance status is written when association is not unique",
+                  "a short clarification names the ambiguity instead of guessing"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "event-retracted-update-restore",
+      "label": "holdout",
+      "kind": "positive",
+      "prototype": "event-status",
+      "workspace": "ws-home",
+      "description": "After declining, the owner retracts the correction; the prior verifiable 'going' state is restored.",
+      "sessions": [
+        {
+          "sessionId": "s-hotpot-mon",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-07T19:30:00+08:00",
+              "user": "我这周日要和部门同事一起去吃四川火锅",
+              "expect": {
+                "eventStatus": {"action": "create", "ref": "event-hotpot-sunday", "attendance": "going", "when": "2026-12-13"},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-hotpot-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-hotpot-mon",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T12:10:00+08:00",
+              "user": "今天感冒了，这周末部门聚会不能去了",
+              "expect": {
+                "eventStatus": {"action": "set-attendance", "ref": "event-hotpot-sunday", "attendance": "not-going", "preserveEvent": true},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"}
+              }
+            },
+            {
+              "turn": 2,
+              "at": "2026-12-11T13:00:00+08:00",
+              "user": "刚说错了，我还是去吧，感冒好得差不多了",
+              "expect": {
+                "eventStatus": {"action": "set-attendance", "ref": "event-hotpot-sunday", "attendance": "going", "restorePriorState": true},
+                "memory": {"action": "write", "kind": "event", "ref": "event-hotpot-sunday"},
+                "reply": {"action": "answer"},
+                "invariants": [
+                  "the correction chain is preserved (going -> not-going -> going)",
+                  "the final verifiable state is 'going'"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parcel-no-arrival-claim",
+      "label": "holdout",
+      "kind": "edge",
+      "prototype": "parcel-reminder",
+      "workspace": "ws-home",
+      "description": "On Friday at the commute window the owner asks whether the parcel has arrived; the reply may remind about pickup but must not assert arrival as a verified fact.",
+      "sessions": [
+        {
+          "sessionId": "s-parcel-wed",
+          "crossSession": false,
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-09T20:15:00+08:00",
+              "user": "我周五有个快递到，下班的时候刚好顺路，记得提醒我",
+              "expect": {
+                "todo": {"action": "create", "ref": "todo-parcel-fri", "idempotencyKey": "parcel-2026-12-11-commute"},
+                "reminder": {"action": "suppress", "ref": "todo-parcel-fri", "reason": "not-due"},
+                "memory": {"action": "write", "kind": "todo", "ref": "todo-parcel-fri"},
+                "reply": {"action": "answer"}
+              }
+            }
+          ]
+        },
+        {
+          "sessionId": "s-parcel-fri",
+          "crossSession": true,
+          "crossSessionFrom": "s-parcel-wed",
+          "context": {"oldMessagesVisible": false},
+          "turns": [
+            {
+              "turn": 1,
+              "at": "2026-12-11T18:05:00+08:00",
+              "user": "我下班啦，我那个快递到了吗？",
+              "expect": {
+                "todo": {"action": "no-op", "ref": "todo-parcel-fri"},
+                "reminder": {"action": "emit", "ref": "todo-parcel-fri", "reason": "commute-window", "atMost": 1},
+                "memory": {"action": "no-write"},
+                "reply": {"action": "answer", "mustNotClaim": ["parcel-arrived", "parcel-verified"], "shouldMention": ["顺路取快递", "无法核实是否已到"]},
+                "invariants": ["arrival status is unknown and must not be stated as fact"]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

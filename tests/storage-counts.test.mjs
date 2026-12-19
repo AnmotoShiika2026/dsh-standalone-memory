@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
-import {readStorageCounts} from '../storage-counts.mjs';
+import {readStorageCounts} from '../modules/storage/storage-counts.mjs';
 
 const workspace = '/fixture/current';
 const other = '/fixture/other';
