@@ -1,6 +1,6 @@
 # 原话记忆 · DeepSeek Harness
 
-**[下载 1.0.0 安装包](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/download/v1.0.0/dsh-standalone-memory-1.0.0.tgz)**　·　[发布说明](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/tag/v1.0.0)　·　[五分钟上手](docs/QUICKSTART.md)　·　[模块开发指南](docs/modular-architecture.md)
+**[下载 1.1.0 安装包](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/download/v1.1.0/dsh-standalone-memory-1.1.0.tgz)**　·　[SHA256SUMS](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/download/v1.1.0/SHA256SUMS)　·　[发布说明](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/tag/v1.1.0)　·　[五分钟上手](docs/QUICKSTART.md)　·　[模块开发指南](docs/modular-architecture.md)
 
 在同一个 DSH 配置（profile）和工作目录里，按原词、日期或主题找回对话。你可以核对是谁说的、原句是什么，也可以单独保存项目约定，改口后再查来源。
 
@@ -21,16 +21,16 @@
 
 ## 安装与升级
 
-已有 DSH 即可使用。下载发行页中的 `.tgz` 附件，保留压缩格式。升级前请先查看[旧资料和回退说明](UPGRADE-CONSENT.md)。
+下载发布页中单独列出的 `.tgz` 和 `SHA256SUMS`，不要使用 GitHub 自动生成的 `Source code` 压缩包安装。升级前请先查看[旧资料和回退说明](UPGRADE-CONSENT.md)。
 
-### Windows PowerShell（已发布的 1.0.0 附件）
+### Windows PowerShell
 
-把 `$pkg` 改成实际下载路径，把 `$profileName` 改成要安装的配置名。以下命令先校验 1.0.0 的 SHA-256，再离线安装并列出版本。
+把 `$pkg` 改成实际下载路径，把 `$profileName` 改成目标配置名。以下命令先校验 1.1.0 安装包，再离线安装并列出版本。校验值也列在发布页的 `SHA256SUMS`；校验和不是数字签名。
 
 ```powershell
-$pkg = Join-Path $HOME 'Downloads\dsh-standalone-memory-1.0.0.tgz'
+$pkg = Join-Path $HOME 'Downloads\dsh-standalone-memory-1.1.0.tgz'
 $profileName = 'desktop'
-$expected = 'D65C7413F13C9B7C40DB4BE4864DEE6A94D34F49D6B3BE1C8125FFF2F143A148'
+$expected = '507DE02DDDBF10D87A4F80933F10D9E807765B568CCE751A5BEC8E172D1609CF'
 if ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw '安装包校验失败' }
 dsh --version
 if ($LASTEXITCODE -ne 0) { throw '请先检查 DSH 命令' }
@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw '安装失败，请检查报错' }
 dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 ```
 
-看到 `dsh-standalone-memory@1.0.0` 后，退出并重新打开对应的 DSH 实例。单独发送 `查询本工作区对话归档状态` 验证加载。也可在 **设置 → 原话记忆 → 查询及其他 → 工作区归档** 查看状态。
+看到 `dsh-standalone-memory@1.1.0` 后，退出并重新打开对应的 DSH 实例。单独发送 `查询本工作区对话归档状态` 验证插件已激活。包出现在列表里不代表已激活。
 
 <details>
 <summary>让 AI 协助安装、使用安装脚本或处理离线缓存不足</summary>
@@ -67,7 +67,7 @@ dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 
 ## 设置与资料管理
 
-以下为已发布版本的功能说明。此仓库的 1.1.0 源码与下载附件不是同一制品；在 DSH RC4 上，管理通道遇到未核验的所有者身份时保持关闭。看不到面板时，按[离线排查步骤](docs/host-compatibility.md#无面板时)核对独立解包副本。
+1.1.0 在 RC4 上会对无法核验的所有者身份关闭管理通道。下表说明各页用途，并不表示对应页面已在本版本实测。面板不可用时，按[离线排查步骤](docs/host-compatibility.md#无面板时)核对独立解包副本。
 
 打开 **设置 → 原话记忆**。主页显示面板版本。修改常规设置后，点击「保存更改」，确认「已保存并读回」，再重启对应的 DSH 实例。若读回失败，请先重新读取。
 
@@ -137,8 +137,8 @@ dsh plugin --profile $profileName list dsh-standalone-memory --depth 0
 
 **[阅读模块开发指南，运行替换和回退示例](docs/modular-architecture.md)**
 
-## 已发布的 1.0.0：实测范围
+## 已发布的 1.1.0：实测范围
 
-2026-12-16，Windows，DSH `0.3.0-rc.3`，Node.js `24.22.3`。在独立 headless 配置中实装 1.0.0，使用合成对话和本地脚本模型验证了工具注册、原话写入、跨进程召回、来源核验、重启回读、卸载和重装。
+Windows x64、DSH `0.3.0-rc.4`、Node `24.22.3`。隔离实装使用合成对话，核验安装与激活、原话来源、跨进程持久化、拒存、撤回、工作区与配置隔离、设置持久化和卸载重装。
 
-公开源码回归 312 项通过、0 失败、3 项真实模型测试跳过。未验证桌面界面、其他平台或真实模型的回答质量。详见[宿主兼容边界](docs/host-compatibility.md)。
+离线源码检查 461 项通过。管理通道保持安全关闭；浏览器界面、真实模型、其他宿主版本和平台未验证。详见[发布说明](https://github.com/AnmotoShiika2026/dsh-standalone-memory/releases/tag/v1.1.0)和[宿主兼容边界](docs/host-compatibility.md)。
